@@ -18,15 +18,13 @@ final class TelegramImPlugin(config: TelegramConfig) extends NotificationPlugin[
   def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
     Client
       .send(
-        Client.build(
-          Request(
-            uri = s"${config.baseUri}/bot${config.botToken}/sendMessage",
-            method = "POST",
-            contentType = Some("application/json"),
-            headers = List(Header("Accept", "application/json")),
-            body = TelegramImPlugin.payload(recipient.address, message.body),
-            timeout = config.timeout,
-          ),
+        Request(
+          uri = s"${config.baseUri}/bot${config.botToken}/sendMessage",
+          method = "POST",
+          contentType = Some("application/json"),
+          headers = List(Header("Accept", "application/json")),
+          body = TelegramImPlugin.payload(recipient.address, message.body),
+          timeout = config.timeout,
         ),
         config.timeout,
       )
