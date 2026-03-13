@@ -18,15 +18,13 @@ final class SlackImPlugin(config: SlackConfig) extends NotificationPlugin[IO] {
   def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
     Client
       .send(
-        Client.build(
-          Request(
-            uri = s"${config.baseUri}/api/chat.postMessage",
-            method = "POST",
-            contentType = Some("application/json"),
-            headers = List(Header("Accept", "application/json"), Header("Authorization", s"Bearer ${config.token}")),
-            body = SlackImPlugin.payload(recipient.address, message.body),
-            timeout = config.timeout,
-          ),
+        Request(
+          uri = s"${config.baseUri}/api/chat.postMessage",
+          method = "POST",
+          contentType = Some("application/json"),
+          headers = List(Header("Accept", "application/json"), Header("Authorization", s"Bearer ${config.token}")),
+          body = SlackImPlugin.payload(recipient.address, message.body),
+          timeout = config.timeout,
         ),
         config.timeout,
       )

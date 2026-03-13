@@ -34,15 +34,13 @@ final class TwilioSmsPlugin(config: TwilioConfig) extends NotificationPlugin[IO]
       ),
     )
     Client.send(
-      Client.build(
-        Request(
-          uri = s"${config.baseUri}/2010-04-01/Accounts/${config.accountSid}/Messages.json",
-          method = "POST",
-          contentType = Some("application/x-www-form-urlencoded"),
-          headers = List(Header("Accept", "application/json"), Header("Authorization", authorization)),
-          body = body,
-          timeout = config.timeout,
-        ),
+      Request(
+        uri = s"${config.baseUri}/2010-04-01/Accounts/${config.accountSid}/Messages.json",
+        method = "POST",
+        contentType = Some("application/x-www-form-urlencoded"),
+        headers = List(Header("Accept", "application/json"), Header("Authorization", authorization)),
+        body = body,
+        timeout = config.timeout,
       ),
       config.timeout,
     )
