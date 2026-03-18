@@ -1,3 +1,4 @@
+import org.portablescala.sbtplatformdeps.PlatformDepsPlugin.autoImport._
 import sbt.*
 
 object Dependencies {
@@ -20,4 +21,17 @@ object Dependencies {
   val httpClientTestkit = "io.github.kots-projects.http" %% "kots-http-client-testkit" % httpClientVersion % Test
 
   val common = Seq(catsCore, catsEffect, munitCatsEffect, catsEffectTestkit)
+
+  /** The java.time api for a platform that has none of its own. */
+  val javaTime = Def.setting("io.github.cquiroz" %%% "scala-java-time" % "2.6.0")
+
+  /** The common libraries built for whichever platform the project targets. */
+  val crossCommon = Def.setting(
+    Seq(
+      "org.typelevel" %%% "cats-core" % "2.13.0",
+      "org.typelevel" %%% "cats-effect" % "3.7.1",
+      "org.typelevel" %%% "munit-cats-effect" % "2.1.0" % Test,
+      "org.typelevel" %%% "cats-effect-testkit" % "3.7.1" % Test,
+    ),
+  )
 }
