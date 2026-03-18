@@ -10,6 +10,7 @@ object Recipient {
     if (address.isEmpty) Left("email recipient is empty")
     else if (!address.contains("@")) Left(s"email recipient has no @: $raw")
     else if (address.startsWith("@") || address.endsWith("@")) Left(s"email recipient has an empty local part or domain: $raw")
+    else if (address.exists(c => c.isWhitespace || c.isControl || c == '<' || c == '>')) Left(s"email recipient carries a space, control or bracket: $raw")
     else Right(Recipient(Channel.Email, address))
   }
 
