@@ -121,7 +121,9 @@ private final class SmtpSession(config: SmtpConfig) {
   def to(address: String): IO[Unit] = command(s"RCPT TO:<$address>", SmtpCode.Ok).void
 
   def data(from: String, recipient: String, message: RenderedMessage): IO[Unit] =
-    command("DATA", SmtpCode.StartInput) *> IO.blocking {
+    (command("DATA", SmtpCode.StartInput) *> IO.realTimeInstant).flatMap(sent => IO.blocking {
+      SmtpSession.line(writer, s"Date: ${SmtpSession.date(sent)}")
+      SmtpSession.line(writer, s"Message-ID: <${java.util.UUID.randomUUID()}@${config.client}>")
       SmtpSession.line(writer, s"From: <$from>")
       SmtpSession.line(writer, s"To: <$recipient>")
       SmtpSession.line(writer, s"Subject: ${SmtpSession.encoded(message.subject)}")
@@ -154,7 +156,7 @@ private final class SmtpSession(config: SmtpConfig) {
       SmtpSession.line(writer, ".")
       writer.flush()
       ()
-    } *> expect(SmtpCode.Ok).void
+    }) *> expect(SmtpCode.Ok).void
 
   def quit(): IO[Unit] =
     IO(writer != null).ifM(command("QUIT", SmtpCode.Closing).attempt.void, IO.unit) *> IO.blocking {
@@ -209,6 +211,10 @@ private object SmtpSession {
   }
 
   def base64(raw: String): String = java.util.Base64.getEncoder.encodeToString(raw.getBytes(StandardCharsets.UTF_8))
+
+  /** The moment a mail was sent, as its Date header carries it. */
+  def date(sent: java.time.Instant): String =
+    java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(sent.atZone(java.time.ZoneOffset.UTC))
 
   def escaped(line: String): String = if (line.startsWith(".")) s".$line" else line
 
