@@ -16,7 +16,7 @@ object Dependencies {
     "org.slf4j" % "slf4j-nop" % "1.7.36" % Test,
   )
 
-  val httpClientVersion = "0.2.0-SNAPSHOT"
+  val httpClientVersion = "0.2.0"
   val httpClient = "io.github.kots-projects.http" %% "kots-http-client-core" % httpClientVersion
   val httpClientTestkit = "io.github.kots-projects.http" %% "kots-http-client-testkit" % httpClientVersion % Test
 
