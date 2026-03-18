@@ -114,7 +114,7 @@ private object SmtpSession {
       .getOrElse("REQUEST")
 
   def encoded(subject: String): String =
-    if (subject.forall(character => character.toInt < 128)) subject
+    if (subject.forall(character => character.toInt < 128 && !character.isControl)) subject
     else {
       val bytes = subject.getBytes(StandardCharsets.UTF_8)
       s"=?utf-8?B?${java.util.Base64.getEncoder.encodeToString(bytes)}?="
@@ -127,7 +127,13 @@ final class SmtpEmailPlugin(config: SmtpConfig) extends NotificationPlugin[IO] {
   def channel: Channel = Channel.Email
 
   def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
-    session.use(s => s.connect(config.from) *> s.to(recipient.address) *> s.data(config.from, recipient.address, message))
+    Recipient.email(config.from) match {
+      case Left(reason) => IO.pure(DeliveryOutcome.Refused(s"smtp sender is not an address: $reason"))
+      case Right(from)  => deliver(from.address, recipient, message)
+    }
+
+  private def deliver(from: String, recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
+    session.use(s => s.connect(from) *> s.to(recipient.address) *> s.data(from, recipient.address, message))
       .attempt
       .map {
         case Right(_)                        => DeliveryOutcome.Delivered

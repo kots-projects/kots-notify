@@ -78,6 +78,21 @@ class SmtpEmailPluginSpec extends FunSuite {
     assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
   }
 
+  test("a subject carrying a line break stays one header, so it cannot add another") {
+    val injected = message.copy(subject = "Hello\r\nBcc: eve@example.test")
+    assertEquals(plugin().send(ada, injected).unsafeRunSync(), DeliveryOutcome.Delivered)
+    val received = smtp.messages.head
+    assertEquals(received.header("bcc"), None)
+    assert(received.header("subject").exists(_.startsWith("=?utf-8?B?")), received.headers.toString)
+  }
+
+  test("a sender that would break the envelope is a refusal, and nothing is sent") {
+    val forged = new SmtpEmailPlugin(SmtpConfig(smtp.host, smtp.port, "desk@example.test>\r\nRCPT TO:<eve@example.test", Duration.ofSeconds(10)))
+    val outcome = forged.send(ada, message).unsafeRunSync()
+    assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
+    assertEquals(smtp.messages, Nil)
+  }
+
   test("a finished conversation leaves no socket open") {
     val os = java.lang.management.ManagementFactory.getOperatingSystemMXBean.asInstanceOf[com.sun.management.UnixOperatingSystemMXBean]
     val sender = plugin()
