@@ -4,14 +4,23 @@ import cats.effect.unsafe.implicits.global
 import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
 import munit.FunSuite
 
+import java.net.ServerSocket
 import java.time.Duration
 
-/** Email over SMTP, one conversation per message, driven against a server on a kernel-allocated port. */
+/** Email over SMTP, one conversation per message, driven against a mail server in a container. */
 class SmtpEmailPluginSpec extends FunSuite {
 
+  private var smtp: MailServer = _
+
+  override def beforeAll(): Unit = smtp = MailServer.start(List("--smtp-allowed-recipients", "^ada@"))
+
+  override def afterAll(): Unit = smtp.stop()
+
+  override def beforeEach(context: BeforeEach): Unit = smtp.clear()
+
   private val message = RenderedMessage(
-    "Booking confirmed",
-    "Your booking of Check-up with Dr A is confirmed for 2026-10-02T09:00Z.",
+    "Appointment confirmed",
+    "Your appointment of Check-up with Dr A is confirmed for 2026-10-02T09:00Z.",
   )
 
   private val calendar =
@@ -23,68 +32,58 @@ class SmtpEmailPluginSpec extends FunSuite {
       |END:VEVENT
       |END:VCALENDAR""".stripMargin
 
-  private def pluginFor(smtp: TestSmtp, timeout: Duration = Duration.ofSeconds(10)): SmtpEmailPlugin =
-    new SmtpEmailPlugin(SmtpConfig("127.0.0.1", smtp.port, "bookings@cita.test", timeout))
+  private def plugin(timeout: Duration = Duration.ofSeconds(10)): SmtpEmailPlugin =
+    new SmtpEmailPlugin(SmtpConfig(smtp.host, smtp.port, "desk@example.test", timeout))
+
+  private val ada = Recipient.email("ada@example.test").toOption.get
 
   test("a delivered mail reaches the server with its recipient, sender, subject and body") {
-    val smtp = new TestSmtp().start()
-    try {
-      val recipient = Recipient.email("ada@cita.test").toOption.get
-      assertEquals(pluginFor(smtp).send(recipient, message).unsafeRunSync(), DeliveryOutcome.Delivered)
-      val received = smtp.messages
-      assertEquals(received.size, 1)
-      assertEquals(received.head.recipients, List("ada@cita.test"))
-      assertEquals(received.head.from, "bookings@cita.test")
-      assertEquals(received.head.subject, "Booking confirmed")
-      assert(received.head.body.contains("Check-up"), received.head.body)
-      assert(received.head.body.contains("Dr A"), received.head.body)
-      assert(received.head.body.contains("2026-10-02T09:00Z"), received.head.body)
-    } finally smtp.stop()
+    assertEquals(plugin().send(ada, message).unsafeRunSync(), DeliveryOutcome.Delivered)
+    val received = smtp.messages
+    assertEquals(received.size, 1)
+    assertEquals(received.head.header("to"), Some("<ada@example.test>"))
+    assertEquals(received.head.header("from"), Some("<desk@example.test>"))
+    assertEquals(received.head.header("subject"), Some("Appointment confirmed"))
+    assert(received.head.body.contains("Check-up with Dr A"), received.head.body)
+    assert(received.head.body.contains("2026-10-02T09:00Z"), received.head.body)
   }
 
-  test("a cancelled booking's calendar part says CANCEL, so a client removes it") {
-    val smtp = new TestSmtp().start()
-    try {
-      val recipient = Recipient.email("ada@cita.test").toOption.get
-      val cancelled = message.copy(calendar = Some(calendar))
-      assertEquals(pluginFor(smtp).send(recipient, cancelled).unsafeRunSync(), DeliveryOutcome.Delivered)
-      val body = smtp.messages.head.body
-      assert(body.contains("method=CANCEL"), body)
-      assert(body.contains("METHOD:CANCEL"), body)
-    } finally smtp.stop()
+  test("a cancelled appointment's calendar part says CANCEL, so a client removes it") {
+    val cancelled = message.copy(calendar = Some(calendar))
+    assertEquals(plugin().send(ada, cancelled).unsafeRunSync(), DeliveryOutcome.Delivered)
+    val body = smtp.messages.head.body
+    assert(body.contains("method=CANCEL"), body)
+    assert(body.contains("METHOD:CANCEL"), body)
+  }
+
+  test("a line that begins with a dot arrives whole, not as the end of the message") {
+    val dotted = message.copy(body = "first\n.second\n.")
+    assertEquals(plugin().send(ada, dotted).unsafeRunSync(), DeliveryOutcome.Delivered)
+    assert(smtp.messages.head.body.contains("first\r\n.second\r\n."), smtp.messages.head.body)
   }
 
   test("a recipient the server refuses is a refusal, not a delivery") {
-    val smtp = new TestSmtp(refuseRecipients = true).start()
-    try {
-      val recipient = Recipient.email("nobody@cita.test").toOption.get
-      val outcome = pluginFor(smtp).send(recipient, message).unsafeRunSync()
-      assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
-      assertEquals(smtp.messages, Nil)
-    } finally smtp.stop()
+    val nobody = Recipient.email("nobody@example.test").toOption.get
+    val outcome = plugin().send(nobody, message).unsafeRunSync()
+    assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
+    assertEquals(smtp.messages, Nil)
   }
 
   test("a server that is not listening is a refusal, not a raise") {
-    val smtp = new TestSmtp().start()
-    val stopped = new TestSmtp().start()
-    val port = stopped.port
-    stopped.stop()
-    val offline = new SmtpEmailPlugin(SmtpConfig("127.0.0.1", port, "bookings@cita.test", Duration.ofMillis(500)))
-    try {
-      val recipient = Recipient.email("ada@cita.test").toOption.get
-      val outcome = offline.send(recipient, message).unsafeRunSync()
-      assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
-    } finally smtp.stop()
+    val closed = new ServerSocket(0)
+    val port = closed.getLocalPort
+    closed.close()
+    val offline = new SmtpEmailPlugin(SmtpConfig("127.0.0.1", port, "desk@example.test", Duration.ofMillis(500)))
+    val outcome = offline.send(ada, message).unsafeRunSync()
+    assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
   }
 
   test("the plugin serves the email channel") {
-    val smtp = new TestSmtp().start()
-    try assertEquals(pluginFor(smtp).channel, Channel.Email)
-    finally smtp.stop()
+    assertEquals(plugin().channel, Channel.Email)
   }
 
   test("a subject outside ascii travels as an encoded word, so a client reads it") {
-    assertEquals(SmtpSession.encoded("Booking confirmed"), "Booking confirmed")
+    assertEquals(SmtpSession.encoded("Appointment confirmed"), "Appointment confirmed")
     assertEquals(SmtpSession.encoded("Termin bestätigt"), "=?utf-8?B?VGVybWluIGJlc3TDpHRpZ3Q=?=")
   }
 
