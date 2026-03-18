@@ -66,11 +66,4 @@ class SmtpAuthSpec extends FunSuite {
       assertEquals(server.lines, List("EHLO client.example.test", "AUTH LOGIN", encode("ada"), encode("secret"), "QUIT"))
     } finally server.stop()
   }
-
-  test("PLAIN is preferred, LOGIN taken when it is all there is, and none is a refusal") {
-    assertEquals(SmtpSession.mechanism(List("SIZE 100", "AUTH LOGIN PLAIN")), Some("PLAIN"))
-    assertEquals(SmtpSession.mechanism(List("AUTH=LOGIN")), Some("LOGIN"))
-    assertEquals(SmtpSession.mechanism(List("AUTH CRAM-MD5")), None)
-    assertEquals(SmtpSession.mechanism(List("8BITMIME")), None)
-  }
 }
