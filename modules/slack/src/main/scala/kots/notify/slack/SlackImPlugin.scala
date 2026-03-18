@@ -1,14 +1,13 @@
 package kots.notify.slack
 
 import cats.effect.IO
-import cats.syntax.all._
-import kots.http.{Client, Header, Request}
+import kots.http.{Address, Body, Client, Header, Method, Request, Unexpected}
 import kots.notify.{Channel, DeliveryOutcome, Json, NotificationPlugin, Recipient, RenderedMessage}
 
 import java.time.Duration
 
 /** The Slack workspace a message is posted to, and the bot that posts it. */
-final case class SlackConfig(token: String, baseUri: String, timeout: Duration)
+final case class SlackConfig(token: String, base: Address, timeout: Duration)
 
 /** A message posted to a Slack channel through the web API. */
 final class SlackImPlugin(config: SlackConfig) extends NotificationPlugin[IO] {
@@ -19,21 +18,21 @@ final class SlackImPlugin(config: SlackConfig) extends NotificationPlugin[IO] {
     Client
       .send(
         Request(
-          uri = s"${config.baseUri}/api/chat.postMessage",
-          method = "POST",
-          contentType = Some("application/json"),
-          headers = List(Header("Accept", "application/json"), Header("Authorization", s"Bearer ${config.token}")),
-          body = SlackImPlugin.payload(recipient.address, message.body),
-          timeout = config.timeout,
+          config.base.path("api", "chat.postMessage"),
+          Method.Post,
+          List(Header("Accept", "application/json"), Header("Authorization", s"Bearer ${config.token}")),
+          Body.Text("application/json", SlackImPlugin.payload(recipient.address, message.body)),
+          config.timeout,
         ),
         config.timeout,
       )
+      .flatMap(reply => IO.fromEither(reply.expect(200)))
       .attempt
       .map {
-        case Right(response) if response.status == 200 => DeliveryOutcome.Delivered
-        case Right(response)                          => DeliveryOutcome.Refused(s"slack answered ${response.status}")
-        case Left(error: java.io.IOException)         => DeliveryOutcome.Refused(s"slack transport failed: ${error.getMessage}")
-        case Left(error)                              => DeliveryOutcome.Refused(s"slack failed: ${error.getMessage}")
+        case Right(_)                         => DeliveryOutcome.Delivered
+        case Left(Unexpected(reply))          => DeliveryOutcome.Refused(s"slack answered ${reply.status}")
+        case Left(error: java.io.IOException) => DeliveryOutcome.Refused(s"slack transport failed: ${error.getMessage}")
+        case Left(error)                      => DeliveryOutcome.Refused(s"slack failed: ${error.getMessage}")
       }
 }
 
