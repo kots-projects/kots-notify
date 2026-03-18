@@ -9,7 +9,7 @@ import java.util.Base64
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 
-/** A self-signed certificate for 127.0.0.1, written as PEM for a server and trusted by `context`. */
+/** A self-signed certificate for the local host, written as PEM for a server and trusted by `context`. */
 final class TestCertificate private (val dir: Path, store: KeyStore) {
 
   /** A context that trusts this certificate and nothing else. */
@@ -32,7 +32,7 @@ object TestCertificate {
     val keytool = Path.of(sys.props("java.home"), "bin", "keytool").toString
     val process = new ProcessBuilder(
       keytool, "-genkeypair", "-alias", "server", "-keyalg", "RSA", "-keysize", "2048", "-validity", "2",
-      "-dname", "CN=127.0.0.1", "-ext", "SAN=ip:127.0.0.1", "-storetype", "PKCS12",
+      "-dname", "CN=localhost", "-ext", "SAN=dns:localhost,ip:127.0.0.1", "-storetype", "PKCS12",
       "-keystore", keystore.toString, "-storepass", Password, "-keypass", Password,
     ).redirectErrorStream(true).start()
     val output = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8)

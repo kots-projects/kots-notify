@@ -7,7 +7,10 @@ import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.time.Duration
-import java.time.Instant
+import org.testcontainers.containers.GenericContainer
+import org.testcontainers.containers.wait.strategy.Wait
+import org.testcontainers.utility.DockerImageName
+import org.testcontainers.utility.MountableFile
 
 /** What one delivered mail carried, as the server stored it. */
 final case class ReceivedMail(raw: String) {
@@ -32,10 +35,24 @@ final case class ReceivedMail(raw: String) {
   def header(name: String): Option[String] = headers.collectFirst { case (n, v) if n == name.toLowerCase => v }
 }
 
+/** The mail server image, its SMTP and API ports exposed. */
+private final class MailContainer(flags: List[String])
+    extends GenericContainer[MailContainer](DockerImageName.parse(MailServer.Image)) {
+  withExposedPorts(MailServer.Smtp, MailServer.Api)
+  withCommand(flags: _*)
+  waitingFor(Wait.forHttp("/readyz").forPort(MailServer.Api).forStatusCode(200))
+}
+
 /** A mail server in a container, on ports the host allocates, so no port is ever guessed. */
-final class MailServer private (container: String, val host: String, val port: Int, api: URI) {
+final class MailServer private (container: MailContainer) {
 
   private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
+
+  private val api = URI.create(s"http://${container.getHost}:${container.getMappedPort(MailServer.Api)}")
+
+  val host: String = container.getHost
+
+  val port: Int = container.getMappedPort(MailServer.Smtp)
 
   /** Every mail the server holds, oldest first. */
   def messages: List[ReceivedMail] = ids.map(id => ReceivedMail(get(s"/api/v1/message/$id/raw")))
@@ -50,14 +67,7 @@ final class MailServer private (container: String, val host: String, val port: I
     ()
   }
 
-  def stop(): Unit = {
-    MailServer.docker("rm", "-f", container)
-    ()
-  }
-
-  private[smtp] def ready: Boolean =
-    try http.send(HttpRequest.newBuilder(api.resolve("/readyz")).build(), HttpResponse.BodyHandlers.discarding()).statusCode == 200
-    catch { case _: java.io.IOException => false }
+  def stop(): Unit = container.stop()
 
   private def get(path: String): String =
     http.send(HttpRequest.newBuilder(api.resolve(path)).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).body
@@ -69,31 +79,14 @@ object MailServer {
 
   private val Id = "\"ID\":\"([^\"]+)\"".r
 
-  private val Smtp = 1025
-  private val Api = 8025
+  private[smtp] val Smtp = 1025
+  private[smtp] val Api = 8025
 
-  /** Starts a server with the given flags, `mount` shown to it read-only at `/etc/mail`. */
+  /** Starts a server with the given flags, the files of `mount` copied to `/etc/mail`. */
   def start(flags: List[String], mount: Option[Path] = None): MailServer = {
-    val volume = mount.toList.flatMap(dir => List("-v", s"$dir:/etc/mail:ro"))
-    val run = List("run", "-d", "--rm", "-p", s"127.0.0.1::$Smtp", "-p", s"127.0.0.1::$Api") ++ volume ++ (Image :: flags)
-    val container = docker(run: _*).trim
-    val server = new MailServer(container, "127.0.0.1", published(container, Smtp), URI.create(s"http://127.0.0.1:${published(container, Api)}"))
-    val deadline = Instant.now.plusSeconds(30)
-    while (!server.ready && Instant.now.isBefore(deadline)) Thread.sleep(100)
-    if (!server.ready) {
-      server.stop()
-      sys.error(s"mail server $container never became ready")
-    }
-    server
-  }
-
-  private def published(container: String, port: Int): Int =
-    docker("port", container, s"$port/tcp").linesIterator.next().trim.split(":").last.toInt
-
-  private def docker(arguments: String*): String = {
-    val process = new ProcessBuilder(("docker" +: arguments): _*).redirectErrorStream(true).start()
-    val output = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
-    if (process.waitFor() != 0) sys.error(s"docker ${arguments.mkString(" ")} failed: $output")
-    output
+    val container = new MailContainer(flags)
+    mount.foreach(dir => container.withCopyFileToContainer(MountableFile.forHostPath(dir), "/etc/mail"))
+    container.start()
+    new MailServer(container)
   }
 }
