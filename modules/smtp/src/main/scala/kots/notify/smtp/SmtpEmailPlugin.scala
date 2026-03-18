@@ -252,9 +252,20 @@ private object SmtpSession {
       .filter(_.nonEmpty)
       .getOrElse("REQUEST")
 
+  /** A subject as encoded words of at most 75 characters, folded, split between characters. */
   def encoded(subject: String): String =
     if (subject.forall(character => character.toInt < 128 && !character.isControl)) subject
-    else s"=?utf-8?B?${base64(subject)}?="
+    else {
+      val characters = subject.codePoints.toArray.toList.map(point => new String(Character.toChars(point)))
+      val chunks = characters.foldLeft(List("")) { (held, character) =>
+        if ((held.head + character).getBytes(StandardCharsets.UTF_8).length <= WordOctets) (held.head + character) :: held.tail
+        else character :: held
+      }
+      chunks.reverse.map(chunk => s"=?utf-8?B?${base64(chunk)}?=").mkString("\r\n ")
+    }
+
+  /** The octets one encoded word carries: 45 encode to 60 characters, 72 with the markers. */
+  private val WordOctets = 45
 }
 
 /** Email over SMTP, one conversation per message. */
