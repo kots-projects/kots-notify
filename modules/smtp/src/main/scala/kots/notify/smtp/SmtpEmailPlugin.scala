@@ -44,21 +44,6 @@ final case class SmtpConfig(
     security: SmtpSecurity,
 )
 
-/** One reply: its code and the text of each of its lines. */
-private final case class SmtpReply(code: Int, lines: List[String]) {
-  override def toString: String = lines.map(line => s"$code $line").mkString(" / ")
-}
-
-/** The reply codes a client acts on. */
-private object SmtpCode {
-  val Ready = 220
-  val Closing = 221
-  val Authenticated = 235
-  val Ok = 250
-  val Challenge = 334
-  val StartInput = 354
-}
-
 /** One SMTP conversation: the greeting, one message, and the codes the server answers. */
 private final class SmtpSession(config: SmtpConfig) {
 
@@ -88,7 +73,7 @@ private final class SmtpSession(config: SmtpConfig) {
       case SmtpSecurity.StartTls(context) if extensions.exists(_.equalsIgnoreCase("STARTTLS")) =>
         command("STARTTLS", SmtpCode.Ready) *> IO.blocking(attach(wrap(context))) *> greet
       case SmtpSecurity.StartTls(_) =>
-        IO.raiseError(new IllegalStateException(s"smtp offers no STARTTLS: ${extensions.mkString(", ")}"))
+        IO.raiseError(SmtpFailure.Unsupported("STARTTLS", extensions))
       case _ => IO.pure(extensions)
     }
 
@@ -115,7 +100,7 @@ private final class SmtpSession(config: SmtpConfig) {
         command("AUTH LOGIN", SmtpCode.Challenge) *>
           command(SmtpMail.base64(credentials.user), SmtpCode.Challenge) *>
           command(SmtpMail.base64(credentials.password), SmtpCode.Authenticated).void
-      case None => IO.raiseError(new IllegalStateException(s"smtp offers no login this client speaks: ${extensions.mkString(", ")}"))
+      case None => IO.raiseError(SmtpFailure.Unsupported("login this client speaks", extensions))
     }
 
   def to(address: String): IO[Unit] = command(s"RCPT TO:<$address>", SmtpCode.Ok).void
@@ -137,8 +122,8 @@ private final class SmtpSession(config: SmtpConfig) {
     IO.blocking(SmtpSession.line(writer, line)) *> expect(expected)
 
   private def expect(expected: Int): IO[SmtpReply] =
-    IO.blocking(SmtpSession.reply(reader)).flatTap { reply =>
-      IO.raiseError(new IllegalStateException(s"smtp answered $reply, expected $expected")).whenA(reply.code != expected)
+    SmtpReply.read(IO.blocking(Option(reader.readLine()))).flatTap { reply =>
+      IO.raiseError(SmtpFailure.Rejected(reply, expected)).whenA(reply.code != expected)
     }
 }
 
@@ -157,22 +142,6 @@ private object SmtpSession {
   def lines(writer: PrintWriter, texts: List[String]): Unit = {
     writer.print(texts.map(_ + End).mkString)
     writer.flush()
-  }
-
-  /** One reply, every continuation line read; a closed connection is a transport failure. */
-  def reply(reader: BufferedReader): SmtpReply = {
-    val lines = List.newBuilder[String]
-    var code = -1
-    var last = false
-    while (!last) {
-      val line = reader.readLine()
-      if (line == null) throw new java.io.EOFException("smtp closed the connection")
-      if (line.length < 3 || !line.take(3).forall(_.isDigit)) throw new java.io.IOException(s"smtp answered no code: $line")
-      code = line.take(3).toInt
-      last = line.length == 3 || line.charAt(3) != '-'
-      lines += line.drop(4)
-    }
-    SmtpReply(code, lines.result())
   }
 
   /** The login mechanism to use of those the server offers, PLAIN before LOGIN. */
@@ -201,10 +170,12 @@ final class SmtpEmailPlugin(config: SmtpConfig) extends NotificationPlugin[IO] {
     session.use(s => s.connect(from) *> s.to(recipient.address) *> s.data(from, recipient.address, message))
       .attempt
       .map {
-        case Right(_)                        => DeliveryOutcome.Delivered
-        case Left(error: java.io.IOException) => DeliveryOutcome.Refused(s"smtp transport failed: ${error.getMessage}")
-        case Left(error: RuntimeException)   => DeliveryOutcome.Refused(s"smtp refused the message: ${error.getMessage}")
-        case Left(error)                     => DeliveryOutcome.Refused(s"smtp failed: ${error.getMessage}")
+        case Right(_)                                     => DeliveryOutcome.Delivered
+        case Left(error: java.io.IOException)             => DeliveryOutcome.Refused(s"smtp transport failed: ${error.getMessage}")
+        case Left(SmtpFailure.Closed)                     => DeliveryOutcome.Refused(s"smtp transport failed: ${SmtpFailure.Closed.reason}")
+        case Left(garbled: SmtpFailure.Garbled)           => DeliveryOutcome.Refused(s"smtp transport failed: ${garbled.reason}")
+        case Left(failure: SmtpFailure)                   => DeliveryOutcome.Refused(s"smtp refused the message: ${failure.reason}")
+        case Left(error)                                  => DeliveryOutcome.Refused(s"smtp failed: ${error.getMessage}")
       }
 
   private def session: Resource[IO, SmtpSession] =

@@ -1,0 +1,33 @@
+package kots.notify.smtp
+
+import cats.effect.IO
+import cats.syntax.all._
+
+/** One reply: its code and the text of each of its lines. */
+private[smtp] final case class SmtpReply(code: Int, lines: List[String]) {
+  override def toString: String = lines.map(line => s"$code $line").mkString(" / ")
+}
+
+private[smtp] object SmtpReply {
+
+  /** One reply, read line by line from `next` until the line that ends it. */
+  def read(next: IO[Option[String]]): IO[SmtpReply] =
+    List.empty[String].tailRecM { held =>
+      next.flatMap {
+        case None                                          => IO.raiseError(SmtpFailure.Closed)
+        case Some(line) if !line.take(3).matches("[0-9]{3}") => IO.raiseError(SmtpFailure.Garbled(line))
+        case Some(line) if line.lift(3).contains('-')      => IO.pure((line.drop(4) :: held).asLeft[SmtpReply])
+        case Some(line)                                    => IO.pure(SmtpReply(line.take(3).toInt, (line.drop(4) :: held).reverse).asRight)
+      }
+    }
+}
+
+/** The reply codes a client acts on. */
+private[smtp] object SmtpCode {
+  val Ready = 220
+  val Closing = 221
+  val Authenticated = 235
+  val Ok = 250
+  val Challenge = 334
+  val StartInput = 354
+}

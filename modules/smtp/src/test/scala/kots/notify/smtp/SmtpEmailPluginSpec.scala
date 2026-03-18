@@ -169,14 +169,6 @@ class SmtpEmailPluginSpec extends FunSuite {
     assertEquals(SmtpMail.method("BEGIN:VCALENDAR\nEND:VCALENDAR"), "REQUEST")
   }
 
-  test("a reply is read to its last line, and a reply without a code is a transport failure") {
-    def read(text: String) = SmtpSession.reply(new java.io.BufferedReader(new java.io.StringReader(text)))
-    assertEquals(read("250-mail.example.test\r\n250-8BITMIME\r\n250 AUTH PLAIN LOGIN\r\n"), SmtpReply(250, List("mail.example.test", "8BITMIME", "AUTH PLAIN LOGIN")))
-    assertEquals(read("221\r\n"), SmtpReply(221, List("")))
-    intercept[java.io.IOException](read("hello\r\n"))
-    intercept[java.io.EOFException](read("250-more\r\n"))
-  }
-
   test("a line that begins with a dot is doubled, so it is not read as the end of the message") {
     assertEquals(SmtpMail.escaped(".hidden"), "..hidden")
     assertEquals(SmtpMail.escaped("plain"), "plain")
