@@ -65,6 +65,23 @@ class SmtpEmailPluginSpec extends FunSuite {
     assert(mail.header("message-id").exists(_.matches("<[0-9a-f-]{36}@client\\.example\\.test>")), mail.headers.toString)
   }
 
+  test("a body outside ascii, with a line longer than a server allows, arrives as it was written") {
+    val long = "Grüße aus Zürich. " * 120
+    assertEquals(plugin().send(ada, message.copy(body = s"Hallo Ada,\n$long\n.")).unsafeRunSync(), DeliveryOutcome.Delivered)
+    val mail = smtp.messages.head
+    assertEquals(mail.header("content-transfer-encoding"), Some("quoted-printable"))
+    assert(mail.body.split("\r\n").forall(_.length <= 76), mail.body)
+    assert(smtp.decoded.head.contains(long.trim), smtp.decoded.head.take(400))
+  }
+
+  test("a line is quoted where it must be, and broken softly before it grows too long") {
+    assertEquals(SmtpSession.quoted("plain text"), List("plain text"))
+    assertEquals(SmtpSession.quoted("Grüße = 1 "), List("Gr=C3=BC=C3=9Fe =3D 1=20"))
+    val broken = SmtpSession.quoted("x" * 200)
+    assert(broken.forall(_.length <= 76), broken.toString)
+    assertEquals(broken.map(_.stripSuffix("=")).mkString, "x" * 200)
+  }
+
   test("the client greets the server with the name it is configured with") {
     assertEquals(plugin().send(ada, message).unsafeRunSync(), DeliveryOutcome.Delivered)
     val received = smtp.messages.head.header("received")

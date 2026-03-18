@@ -38,9 +38,12 @@ final class MailServer private (container: String, val host: String, val port: I
   private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
 
   /** Every mail the server holds, oldest first. */
-  def messages: List[ReceivedMail] =
-    MailServer.Id.findAllMatchIn(get("/api/v1/messages")).map(_.group(1)).toList.reverse
-      .map(id => ReceivedMail(get(s"/api/v1/message/$id/raw")))
+  def messages: List[ReceivedMail] = ids.map(id => ReceivedMail(get(s"/api/v1/message/$id/raw")))
+
+  /** Every mail the server holds, oldest first, as the server decoded it. */
+  def decoded: List[String] = ids.map(id => get(s"/api/v1/message/$id"))
+
+  private def ids: List[String] = MailServer.Id.findAllMatchIn(get("/api/v1/messages")).map(_.group(1)).toList.reverse
 
   def clear(): Unit = {
     http.send(HttpRequest.newBuilder(api.resolve("/api/v1/messages")).DELETE().build(), HttpResponse.BodyHandlers.discarding())
