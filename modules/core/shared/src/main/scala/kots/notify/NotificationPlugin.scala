@@ -16,7 +16,8 @@ object NotificationPlugins {
   /** The registered plugins, one per channel, the last registration for a channel winning. */
   def of[F[_]](registered: Seq[NotificationPlugin[F]]): NotificationPlugins[F] =
     new NotificationPlugins[F] {
-      def of(channel: Channel): Option[NotificationPlugin[F]] =
-        registered.reverse.find(_.channel == channel)
+      private val byChannel = registered.map(plugin => plugin.channel -> plugin).toMap
+
+      def of(channel: Channel): Option[NotificationPlugin[F]] = byChannel.get(channel)
     }
 }
