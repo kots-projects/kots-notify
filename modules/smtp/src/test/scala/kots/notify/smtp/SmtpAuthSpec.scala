@@ -1,69 +1,60 @@
 package kots.notify.smtp
 
-import cats.effect.unsafe.implicits.global
-import kots.notify.{DeliveryOutcome, Recipient, RenderedMessage}
-import munit.FunSuite
-
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.attribute.PosixFilePermissions
-import java.time.Duration
-import java.util.Base64
+import cats.effect.IO
+import kots.notify.{DeliveryOutcome, RenderedMessage}
+import munit.CatsEffectSuite
 
 /** A mail server that asks who is sending, and a client that answers with the mechanism it offers. */
-class SmtpAuthSpec extends FunSuite {
+class SmtpAuthSpec extends CatsEffectSuite {
 
-  private var smtp: MailServer = _
+  private val server = ResourceSuiteLocalFixture(
+    "mail-server",
+    TestDirectory
+      .resource(Map("users" -> "ada:secret\n"))
+      .flatMap(dir => MailServer.resource(List("--smtp-auth-file", "/etc/mail/users", "--smtp-auth-allow-insecure"), Some(dir))),
+  )
 
-  override def beforeAll(): Unit = {
-    val dir = Files.createTempDirectory("smtp-auth", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwxr-xr-x")))
-    Files.write(dir.resolve("users"), "ada:secret\n".getBytes(StandardCharsets.UTF_8))
-    Files.setPosixFilePermissions(dir.resolve("users"), PosixFilePermissions.fromString("rw-r--r--"))
-    smtp = MailServer.start(List("--smtp-auth-file", "/etc/mail/users", "--smtp-auth-allow-insecure"), Some(dir))
-  }
-
-  override def afterAll(): Unit = smtp.stop()
-
-  override def beforeEach(context: BeforeEach): Unit = smtp.clear()
+  override def munitFixtures = List(server)
 
   private val message = RenderedMessage("Appointment confirmed", "See you on Friday.")
 
-  private val ada = Recipient.email("ada@example.test").toOption.get
-
-  private def plugin(credentials: Option[SmtpCredentials], port: Int = smtp.port): SmtpEmailPlugin =
-    new SmtpEmailPlugin(
-      SmtpConfig(smtp.host, port, "desk@example.test", Duration.ofSeconds(10), "client.example.test", "appointment.ics", credentials, SmtpSecurity.Plain),
-    )
+  private def send(credentials: Option[SmtpCredentials], port: Int = server().port): IO[DeliveryOutcome] =
+    new SmtpEmailPlugin(TestConfig.of(server().host, port).copy(credentials = credentials)).send(TestConfig.ada, message)
 
   test("a client with the right credentials is let through, and its mail delivered") {
-    assertEquals(plugin(Some(SmtpCredentials("ada", "secret"))).send(ada, message).unsafeRunSync(), DeliveryOutcome.Delivered)
-    assertEquals(smtp.messages.size, 1)
+    (server().clear *> send(Some(SmtpCredentials("ada", "secret"))).product(server().messages)).map { case (outcome, held) =>
+      assertEquals(outcome, DeliveryOutcome.Delivered)
+      assertEquals(held.size, 1)
+    }
   }
 
   test("a client with the wrong password is a refusal naming what the server answered") {
-    val outcome = plugin(Some(SmtpCredentials("ada", "wrong"))).send(ada, message).unsafeRunSync()
-    assert(outcome.toString.contains("535"), outcome.toString)
-    assertEquals(smtp.messages, Nil)
+    (server().clear *> send(Some(SmtpCredentials("ada", "wrong"))).product(server().messages)).map { case (outcome, held) =>
+      assert(outcome.toString.contains("535"), outcome.toString)
+      assertEquals(held, Nil)
+    }
   }
 
   test("a client without credentials is refused by a server that requires them") {
-    val outcome = plugin(None).send(ada, message).unsafeRunSync()
-    assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
-    assertEquals(smtp.messages, Nil)
+    (server().clear *> send(None).product(server().messages)).map { case (outcome, held) =>
+      assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
+      assertEquals(held, Nil)
+    }
   }
 
-  test("the password never shows when the credentials are printed") {
-    assert(!SmtpCredentials("ada", "secret").toString.contains("secret"))
-    assert(!plugin(Some(SmtpCredentials("ada", "secret"))).toString.contains("secret"))
+  test("the password never shows when the credentials or the config are printed") {
+    val credentials = SmtpCredentials("ada", "secret")
+    assert(!credentials.toString.contains("secret"))
+    assert(!TestConfig.of("127.0.0.1", 25).copy(credentials = Some(credentials)).toString.contains("secret"))
   }
 
   test("a server that offers only LOGIN is answered with the user and password in turn") {
-    val server = new ScriptedSmtp(List("220 ready", "250-scripted\r\n250 AUTH LOGIN", "334 VXNlcm5hbWU6", "334 UGFzc3dvcmQ6", "535 stop here"))
-    try {
-      val outcome = plugin(Some(SmtpCredentials("ada", "secret")), server.port).send(ada, message).unsafeRunSync()
-      assert(outcome.toString.contains("535"), outcome.toString)
-      val encode = (raw: String) => Base64.getEncoder.encodeToString(raw.getBytes(StandardCharsets.UTF_8))
-      assertEquals(server.lines, List("EHLO client.example.test", "AUTH LOGIN", encode("ada"), encode("secret"), "QUIT"))
-    } finally server.stop()
+    ScriptedSmtp.resource(List("220 ready", "250-scripted\r\n250 AUTH LOGIN", "334 VXNlcm5hbWU6", "334 UGFzc3dvcmQ6", "535 stop here")).use {
+      scripted =>
+        send(Some(SmtpCredentials("ada", "secret")), scripted.port).product(scripted.lines).map { case (outcome, lines) =>
+          assert(outcome.toString.contains("535"), outcome.toString)
+          assertEquals(lines, List("EHLO client.example.test", "AUTH LOGIN", SmtpMail.base64("ada"), SmtpMail.base64("secret"), "QUIT"))
+        }
+    }
   }
 }

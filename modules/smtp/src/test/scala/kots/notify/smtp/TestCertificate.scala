@@ -1,5 +1,8 @@
 package kots.notify.smtp
 
+import cats.effect.IO
+import cats.effect.Resource
+
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -26,7 +29,11 @@ object TestCertificate {
 
   private val Password = "changeit"
 
-  def create(): TestCertificate = {
+  /** A fresh certificate, its directory removed on release. */
+  val resource: Resource[IO, TestCertificate] =
+    Resource.make(IO.blocking(create()))(certificate => TestDirectory.remove(certificate.dir))
+
+  private def create(): TestCertificate = {
     val dir = Files.createTempDirectory("smtp-tls", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwxr-xr-x")))
     val keystore = dir.resolve("server.p12")
     val keytool = Path.of(sys.props("java.home"), "bin", "keytool").toString
