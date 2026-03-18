@@ -33,7 +33,7 @@ class SmtpEmailPluginSpec extends FunSuite {
       |END:VCALENDAR""".stripMargin
 
   private def plugin(timeout: Duration = Duration.ofSeconds(10)): SmtpEmailPlugin =
-    new SmtpEmailPlugin(SmtpConfig(smtp.host, smtp.port, "desk@example.test", timeout))
+    new SmtpEmailPlugin(SmtpConfig(smtp.host, smtp.port, "desk@example.test", timeout, "client.example.test", "appointment.ics"))
 
   private val ada = Recipient.email("ada@example.test").toOption.get
 
@@ -56,6 +56,19 @@ class SmtpEmailPluginSpec extends FunSuite {
     assert(body.contains("METHOD:CANCEL"), body)
   }
 
+  test("the client greets the server with the name it is configured with") {
+    assertEquals(plugin().send(ada, message).unsafeRunSync(), DeliveryOutcome.Delivered)
+    val received = smtp.messages.head.header("received")
+    assert(received.exists(_.contains("client.example.test")), received.toString)
+  }
+
+  test("the calendar travels under the configured file name, and the boundary names no product") {
+    assertEquals(plugin().send(ada, message.copy(calendar = Some(calendar))).unsafeRunSync(), DeliveryOutcome.Delivered)
+    val mail = smtp.messages.head
+    assert(mail.body.contains("filename=\"appointment.ics\""), mail.body)
+    assert(mail.header("content-type").exists(_.contains("boundary=\"=_")), mail.headers.toString)
+  }
+
   test("a line that begins with a dot arrives whole, not as the end of the message") {
     val dotted = message.copy(body = "first\n.second\n.")
     assertEquals(plugin().send(ada, dotted).unsafeRunSync(), DeliveryOutcome.Delivered)
@@ -73,7 +86,7 @@ class SmtpEmailPluginSpec extends FunSuite {
     val closed = new ServerSocket(0)
     val port = closed.getLocalPort
     closed.close()
-    val offline = new SmtpEmailPlugin(SmtpConfig("127.0.0.1", port, "desk@example.test", Duration.ofMillis(500)))
+    val offline = new SmtpEmailPlugin(SmtpConfig("127.0.0.1", port, "desk@example.test", Duration.ofMillis(500), "client.example.test", "appointment.ics"))
     val outcome = offline.send(ada, message).unsafeRunSync()
     assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
   }
@@ -87,7 +100,7 @@ class SmtpEmailPluginSpec extends FunSuite {
   }
 
   test("a sender that would break the envelope is a refusal, and nothing is sent") {
-    val forged = new SmtpEmailPlugin(SmtpConfig(smtp.host, smtp.port, "desk@example.test>\r\nRCPT TO:<eve@example.test", Duration.ofSeconds(10)))
+    val forged = new SmtpEmailPlugin(SmtpConfig(smtp.host, smtp.port, "desk@example.test>\r\nRCPT TO:<eve@example.test", Duration.ofSeconds(10), "client.example.test", "appointment.ics"))
     val outcome = forged.send(ada, message).unsafeRunSync()
     assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
     assertEquals(smtp.messages, Nil)
