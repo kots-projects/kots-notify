@@ -75,9 +75,9 @@ class SmtpEmailPluginSpec extends FunSuite {
   }
 
   test("a line is quoted where it must be, and broken softly before it grows too long") {
-    assertEquals(SmtpSession.quoted("plain text"), List("plain text"))
-    assertEquals(SmtpSession.quoted("Grüße = 1 "), List("Gr=C3=BC=C3=9Fe =3D 1=20"))
-    val broken = SmtpSession.quoted("x" * 200)
+    assertEquals(SmtpMail.quoted("plain text"), List("plain text"))
+    assertEquals(SmtpMail.quoted("Grüße = 1 "), List("Gr=C3=BC=C3=9Fe =3D 1=20"))
+    val broken = SmtpMail.quoted("x" * 200)
     assert(broken.forall(_.length <= 76), broken.toString)
     assertEquals(broken.map(_.stripSuffix("=")).mkString, "x" * 200)
   }
@@ -146,13 +146,13 @@ class SmtpEmailPluginSpec extends FunSuite {
   }
 
   test("a subject outside ascii travels as an encoded word, so a client reads it") {
-    assertEquals(SmtpSession.encoded("Appointment confirmed"), "Appointment confirmed")
-    assertEquals(SmtpSession.encoded("Termin bestätigt"), "=?utf-8?B?VGVybWluIGJlc3TDpHRpZ3Q=?=")
+    assertEquals(SmtpMail.encoded("Appointment confirmed"), "Appointment confirmed")
+    assertEquals(SmtpMail.encoded("Termin bestätigt"), "=?utf-8?B?VGVybWluIGJlc3TDpHRpZ3Q=?=")
   }
 
   test("a long subject outside ascii is folded into words a client accepts, split between characters") {
     val subject = "Terminbestätigung für Grüße aus Zürich " * 4 + "😀"
-    val words = SmtpSession.encoded(subject).split("\r\n ").toList
+    val words = SmtpMail.encoded(subject).split("\r\n ").toList
     assert(words.size > 1 && words.forall(_.length <= 75), words.toString)
     val decoded = words.map(word => new String(java.util.Base64.getDecoder.decode(word.stripPrefix("=?utf-8?B?").stripSuffix("?=")), "UTF-8"))
     assertEquals(decoded.mkString, subject)
@@ -165,8 +165,8 @@ class SmtpEmailPluginSpec extends FunSuite {
   }
 
   test("the attached calendar declares the method it carries, and REQUEST when it declares none") {
-    assertEquals(SmtpSession.method(calendar), "CANCEL")
-    assertEquals(SmtpSession.method("BEGIN:VCALENDAR\nEND:VCALENDAR"), "REQUEST")
+    assertEquals(SmtpMail.method(calendar), "CANCEL")
+    assertEquals(SmtpMail.method("BEGIN:VCALENDAR\nEND:VCALENDAR"), "REQUEST")
   }
 
   test("a reply is read to its last line, and a reply without a code is a transport failure") {
@@ -178,7 +178,7 @@ class SmtpEmailPluginSpec extends FunSuite {
   }
 
   test("a line that begins with a dot is doubled, so it is not read as the end of the message") {
-    assertEquals(SmtpSession.escaped(".hidden"), "..hidden")
-    assertEquals(SmtpSession.escaped("plain"), "plain")
+    assertEquals(SmtpMail.escaped(".hidden"), "..hidden")
+    assertEquals(SmtpMail.escaped("plain"), "plain")
   }
 }
