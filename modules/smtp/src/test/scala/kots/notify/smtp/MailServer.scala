@@ -1,5 +1,9 @@
 package kots.notify.smtp
 
+import cats.effect.IO
+import cats.effect.Resource
+import cats.syntax.all._
+
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -44,33 +48,24 @@ private final class MailContainer(flags: List[String])
 }
 
 /** A mail server in a container, on ports the host allocates, so no port is ever guessed. */
-final class MailServer private (container: MailContainer) {
+final class MailServer private (val host: String, val port: Int, api: URI) {
 
   private val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()
 
-  private val api = URI.create(s"http://${container.getHost}:${container.getMappedPort(MailServer.Api)}")
-
-  val host: String = container.getHost
-
-  val port: Int = container.getMappedPort(MailServer.Smtp)
-
   /** Every mail the server holds, oldest first. */
-  def messages: List[ReceivedMail] = ids.map(id => ReceivedMail(get(s"/api/v1/message/$id/raw")))
+  def messages: IO[List[ReceivedMail]] = ids.flatMap(_.traverse(id => get(s"/api/v1/message/$id/raw").map(ReceivedMail(_))))
 
   /** Every mail the server holds, oldest first, as the server decoded it. */
-  def decoded: List[String] = ids.map(id => get(s"/api/v1/message/$id"))
+  def decoded: IO[List[String]] = ids.flatMap(_.traverse(id => get(s"/api/v1/message/$id")))
 
-  private def ids: List[String] = MailServer.Id.findAllMatchIn(get("/api/v1/messages")).map(_.group(1)).toList.reverse
+  def clear: IO[Unit] =
+    IO.blocking(http.send(HttpRequest.newBuilder(api.resolve("/api/v1/messages")).DELETE().build(), HttpResponse.BodyHandlers.discarding())).void
 
-  def clear(): Unit = {
-    http.send(HttpRequest.newBuilder(api.resolve("/api/v1/messages")).DELETE().build(), HttpResponse.BodyHandlers.discarding())
-    ()
-  }
+  private def ids: IO[List[String]] =
+    get("/api/v1/messages").map(MailServer.Id.findAllMatchIn(_).map(_.group(1)).toList.reverse)
 
-  def stop(): Unit = container.stop()
-
-  private def get(path: String): String =
-    http.send(HttpRequest.newBuilder(api.resolve(path)).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).body
+  private def get(path: String): IO[String] =
+    IO.blocking(http.send(HttpRequest.newBuilder(api.resolve(path)).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).body)
 }
 
 object MailServer {
@@ -82,11 +77,17 @@ object MailServer {
   private[smtp] val Smtp = 1025
   private[smtp] val Api = 8025
 
-  /** Starts a server with the given flags, the files of `mount` copied to `/etc/mail`. */
-  def start(flags: List[String], mount: Option[Path] = None): MailServer = {
-    val container = new MailContainer(flags)
-    mount.foreach(dir => container.withCopyFileToContainer(MountableFile.forHostPath(dir), "/etc/mail"))
-    container.start()
-    new MailServer(container)
-  }
+  /** A server with the given flags, the files of `mount` copied to `/etc/mail`. */
+  def resource(flags: List[String], mount: Option[Path] = None): Resource[IO, MailServer] =
+    Resource
+      .make(IO.blocking {
+        val container = new MailContainer(flags)
+        mount.foreach(dir => container.withCopyFileToContainer(MountableFile.forHostPath(dir), "/etc/mail"))
+        container.start()
+        container
+      })(container => IO.blocking(container.stop()))
+      .map { container =>
+        val host = container.getHost
+        new MailServer(host, container.getMappedPort(Smtp), URI.create(s"http://$host:${container.getMappedPort(Api)}"))
+      }
 }
