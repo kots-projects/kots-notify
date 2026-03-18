@@ -16,6 +16,19 @@ import java.time.Duration
 /** Where the mail server is, who the mail is from, the name the client greets with, and the calendar file name. */
 final case class SmtpConfig(host: String, port: Int, from: String, timeout: Duration, client: String, attachment: String)
 
+/** One reply: its code and the text of each of its lines. */
+private final case class SmtpReply(code: Int, lines: List[String]) {
+  override def toString: String = lines.map(line => s"$code $line").mkString(" / ")
+}
+
+/** The reply codes a client acts on. */
+private object SmtpCode {
+  val Ready = 220
+  val Closing = 221
+  val Ok = 250
+  val StartInput = 354
+}
+
 /** One SMTP conversation: the greeting, one message, and the codes the server answers. */
 private final class SmtpSession(config: SmtpConfig) {
 
@@ -28,12 +41,12 @@ private final class SmtpSession(config: SmtpConfig) {
       socket.connect(new InetSocketAddress(config.host, config.port), config.timeout.toMillis.toInt)
       socket.setSoTimeout(config.timeout.toMillis.toInt)
       ()
-    } *> read(220) *> command(s"EHLO ${config.client}", 250) *> command(s"MAIL FROM:<$from>", 250)
+    } *> expect(SmtpCode.Ready) *> command(s"EHLO ${config.client}", SmtpCode.Ok) *> command(s"MAIL FROM:<$from>", SmtpCode.Ok).void
 
-  def to(address: String): IO[Unit] = command(s"RCPT TO:<$address>", 250)
+  def to(address: String): IO[Unit] = command(s"RCPT TO:<$address>", SmtpCode.Ok).void
 
   def data(from: String, recipient: String, message: RenderedMessage): IO[Unit] =
-    command("DATA", 354) *> IO.blocking {
+    command("DATA", SmtpCode.StartInput) *> IO.blocking {
       SmtpSession.line(writer, s"From: <$from>")
       SmtpSession.line(writer, s"To: <$recipient>")
       SmtpSession.line(writer, s"Subject: ${SmtpSession.encoded(message.subject)}")
@@ -66,29 +79,17 @@ private final class SmtpSession(config: SmtpConfig) {
       SmtpSession.line(writer, ".")
       writer.flush()
       ()
-    } *> read(250)
+    } *> expect(SmtpCode.Ok).void
 
-  def quit(): IO[Unit] = command("QUIT", 221).attempt.void *> IO.blocking(socket.close())
+  def quit(): IO[Unit] = command("QUIT", SmtpCode.Closing).attempt.void *> IO.blocking(socket.close())
 
-  private def command(line: String, expected: Int): IO[Unit] =
-    IO.blocking { SmtpSession.line(writer, line) } *> read(expected)
+  private def command(line: String, expected: Int): IO[SmtpReply] =
+    IO.blocking(SmtpSession.line(writer, line)) *> expect(expected)
 
-  private def read(expected: Int): IO[Unit] =
-    IO.blocking {
-      val line = readReply()
-      if (!line.startsWith(expected.toString)) sys.error(s"smtp answered $line, expected $expected")
+  private def expect(expected: Int): IO[SmtpReply] =
+    IO.blocking(SmtpSession.reply(reader)).flatTap { reply =>
+      IO.raiseError(new IllegalStateException(s"smtp answered $reply, expected $expected")).whenA(reply.code != expected)
     }
-
-  private def readReply(): String = {
-    val builder = new StringBuilder
-    var line = reader.readLine()
-    while (line != null && line.length >= 4 && line.charAt(3) == '-') {
-      builder.append(line).append('\n')
-      line = reader.readLine()
-    }
-    if (line != null) builder.append(line).append('\n')
-    builder.toString
-  }
 }
 
 private object SmtpSession {
@@ -100,6 +101,22 @@ private object SmtpSession {
   def line(writer: PrintWriter, text: String): Unit = {
     writer.print(text + End)
     writer.flush()
+  }
+
+  /** One reply, every continuation line read; a closed connection is a transport failure. */
+  def reply(reader: BufferedReader): SmtpReply = {
+    val lines = List.newBuilder[String]
+    var code = -1
+    var last = false
+    while (!last) {
+      val line = reader.readLine()
+      if (line == null) throw new java.io.EOFException("smtp closed the connection")
+      if (line.length < 3 || !line.take(3).forall(_.isDigit)) throw new java.io.IOException(s"smtp answered no code: $line")
+      code = line.take(3).toInt
+      last = line.length == 3 || line.charAt(3) != '-'
+      lines += line.drop(4)
+    }
+    SmtpReply(code, lines.result())
   }
 
   def escaped(line: String): String = if (line.startsWith(".")) s".$line" else line
