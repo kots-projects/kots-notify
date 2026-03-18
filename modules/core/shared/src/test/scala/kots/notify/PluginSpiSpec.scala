@@ -38,8 +38,8 @@ class PluginSpiSpec extends FunSuite {
     assert(PluginName.parse("   ").isLeft)
     assert(PluginName.parse("-lead").isLeft)
     assert(PluginName.parse("trail-").isLeft)
-    assertEquals(PluginName.parse("  cita.mail  ").toOption.get.value, "cita.mail")
-    assert(PluginName.parse("cita mail").isLeft)
+    assertEquals(PluginName.parse("  desk.mail  ").toOption.get.value, "desk.mail")
+    assert(PluginName.parse("desk mail").isLeft)
   }
 
   test("a plugin is offered under the capability it declares, and under nothing else") {

@@ -23,7 +23,7 @@ class NotifierSpec extends FunSuite {
     val email = new RecordingPlugin(Channel.Email, DeliveryOutcome.Delivered)
     val sms = new RecordingPlugin(Channel.Sms, DeliveryOutcome.Delivered)
     val notifier = Notifier.of[Id, Said](NotificationPlugins.of(Seq(email, sms)), rendered)
-    val recipient = Recipient.email("ada@cita.test").toOption.get
+    val recipient = Recipient.email("ada@example.test").toOption.get
     assertEquals(notifier.notify(recipient, notification), Right(DeliveryOutcome.Delivered))
     assertEquals(email.sent.size, 1)
     assertEquals(sms.sent, Nil)
@@ -48,7 +48,7 @@ class NotifierSpec extends FunSuite {
     val first = new RecordingPlugin(Channel.Email, DeliveryOutcome.Refused("stale"))
     val second = new RecordingPlugin(Channel.Email, DeliveryOutcome.Delivered)
     val notifier = Notifier.of[Id, Said](NotificationPlugins.of(Seq(first, second)), rendered)
-    val recipient = Recipient.email("ada@cita.test").toOption.get
+    val recipient = Recipient.email("ada@example.test").toOption.get
     assertEquals(notifier.notify(recipient, notification), Right(DeliveryOutcome.Delivered))
     assertEquals(first.sent, Nil)
     assertEquals(second.sent.size, 1)
