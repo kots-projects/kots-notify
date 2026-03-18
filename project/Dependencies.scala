@@ -15,7 +15,7 @@ object Dependencies {
     "org.slf4j" % "slf4j-nop" % "1.7.36" % Test,
   )
 
-  val httpClient = "io.github.kots-projects.http" %% "kots-http-client-core" % "0.1.2"
+  val httpClient = "io.github.kots-projects.http" %% "kots-http-client-core" % "0.1.3-SNAPSHOT"
 
   val common = Seq(catsCore, catsEffect, munitCatsEffect, catsEffectTestkit)
 }
