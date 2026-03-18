@@ -66,14 +66,14 @@ private final class SmtpSession(config: SmtpConfig) {
       }
     }
 
-  private def greet: IO[List[String]] = command(s"EHLO ${config.client}", SmtpCode.Ok).map(_.lines.drop(1))
+  private def greet: IO[SmtpExtensions] = command(s"EHLO ${config.client}", SmtpCode.Ok).map(SmtpExtensions.of)
 
-  private def secure(extensions: List[String]): IO[List[String]] =
+  private def secure(extensions: SmtpExtensions): IO[SmtpExtensions] =
     config.security match {
-      case SmtpSecurity.StartTls(context) if extensions.exists(_.equalsIgnoreCase("STARTTLS")) =>
+      case SmtpSecurity.StartTls(context) if extensions.startTls =>
         command("STARTTLS", SmtpCode.Ready) *> IO.blocking(attach(wrap(context))) *> greet
       case SmtpSecurity.StartTls(_) =>
-        IO.raiseError(SmtpFailure.Unsupported("STARTTLS", extensions))
+        IO.raiseError(SmtpFailure.Unsupported("STARTTLS", extensions.offered))
       case _ => IO.pure(extensions)
     }
 
@@ -92,15 +92,10 @@ private final class SmtpSession(config: SmtpConfig) {
     writer = new PrintWriter(connected.getOutputStream, true, StandardCharsets.UTF_8)
   }
 
-  private def login(credentials: SmtpCredentials, extensions: List[String]): IO[Unit] =
-    SmtpSession.mechanism(extensions) match {
-      case Some("PLAIN") =>
-        command(s"AUTH PLAIN ${SmtpMail.base64(s"\u0000${credentials.user}\u0000${credentials.password}")}", SmtpCode.Authenticated).void
-      case Some(_) =>
-        command("AUTH LOGIN", SmtpCode.Challenge) *>
-          command(SmtpMail.base64(credentials.user), SmtpCode.Challenge) *>
-          command(SmtpMail.base64(credentials.password), SmtpCode.Authenticated).void
-      case None => IO.raiseError(SmtpFailure.Unsupported("login this client speaks", extensions))
+  private def login(credentials: SmtpCredentials, extensions: SmtpExtensions): IO[Unit] =
+    extensions.mechanism match {
+      case Some(mechanism) => mechanism.exchange(credentials).traverse_(step => command(step.command, step.expected))
+      case None            => IO.raiseError(SmtpFailure.Unsupported("login this client speaks", extensions.offered))
     }
 
   def to(address: String): IO[Unit] = command(s"RCPT TO:<$address>", SmtpCode.Ok).void
@@ -142,16 +137,6 @@ private object SmtpSession {
   def lines(writer: PrintWriter, texts: List[String]): Unit = {
     writer.print(texts.map(_ + End).mkString)
     writer.flush()
-  }
-
-  /** The login mechanism to use of those the server offers, PLAIN before LOGIN. */
-  def mechanism(extensions: List[String]): Option[String] = {
-    val offered = extensions
-      .map(_.toUpperCase)
-      .filter(extension => extension.startsWith("AUTH ") || extension.startsWith("AUTH="))
-      .flatMap(_.drop(5).split(' ').toList)
-      .toSet
-    List("PLAIN", "LOGIN").find(offered.contains)
   }
 }
 
