@@ -33,7 +33,7 @@ class SmtpEmailPluginSpec extends FunSuite {
       |END:VCALENDAR""".stripMargin
 
   private def plugin(timeout: Duration = Duration.ofSeconds(10)): SmtpEmailPlugin =
-    new SmtpEmailPlugin(SmtpConfig(smtp.host, smtp.port, "desk@example.test", timeout, "client.example.test", "appointment.ics", None))
+    new SmtpEmailPlugin(SmtpConfig(smtp.host, smtp.port, "desk@example.test", timeout, "client.example.test", "appointment.ics", None, SmtpSecurity.Plain))
 
   private val ada = Recipient.email("ada@example.test").toOption.get
 
@@ -86,7 +86,7 @@ class SmtpEmailPluginSpec extends FunSuite {
     val closed = new ServerSocket(0)
     val port = closed.getLocalPort
     closed.close()
-    val offline = new SmtpEmailPlugin(SmtpConfig("127.0.0.1", port, "desk@example.test", Duration.ofMillis(500), "client.example.test", "appointment.ics", None))
+    val offline = new SmtpEmailPlugin(SmtpConfig("127.0.0.1", port, "desk@example.test", Duration.ofMillis(500), "client.example.test", "appointment.ics", None, SmtpSecurity.Plain))
     val outcome = offline.send(ada, message).unsafeRunSync()
     assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
   }
@@ -100,7 +100,7 @@ class SmtpEmailPluginSpec extends FunSuite {
   }
 
   test("a sender that would break the envelope is a refusal, and nothing is sent") {
-    val forged = new SmtpEmailPlugin(SmtpConfig(smtp.host, smtp.port, "desk@example.test>\r\nRCPT TO:<eve@example.test", Duration.ofSeconds(10), "client.example.test", "appointment.ics", None))
+    val forged = new SmtpEmailPlugin(SmtpConfig(smtp.host, smtp.port, "desk@example.test>\r\nRCPT TO:<eve@example.test", Duration.ofSeconds(10), "client.example.test", "appointment.ics", None, SmtpSecurity.Plain))
     val outcome = forged.send(ada, message).unsafeRunSync()
     assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
     assertEquals(smtp.messages, Nil)
