@@ -1,0 +1,5 @@
+= kots-notify
+
+Notification dispatcher: a plugin SPI with channel adapters for email, Slack, Telegram, SMS and in-memory delivery, on Cats Effect.
+
+License: LGPL-3.0-or-later
