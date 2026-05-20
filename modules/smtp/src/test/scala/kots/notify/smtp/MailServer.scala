@@ -7,12 +7,11 @@ import kots.http.Address
 import kots.http.Client
 import kots.http.Request
 
+import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.time.Duration
-import org.testcontainers.containers.GenericContainer
-import org.testcontainers.containers.wait.strategy.Wait
-import org.testcontainers.utility.DockerImageName
-import org.testcontainers.utility.MountableFile
+import scala.concurrent.duration.DurationInt
+import scala.concurrent.duration.FiniteDuration
 
 /** What one delivered mail carried, as the server stored it. */
 final case class ReceivedMail(raw: String) {
@@ -35,14 +34,6 @@ final case class ReceivedMail(raw: String) {
   val body: String = if (parts.length > 1) parts(1) else ""
 
   def header(name: String): Option[String] = headers.collectFirst { case (n, v) if n == name.toLowerCase => v }
-}
-
-/** The mail server image, its SMTP and API ports exposed. */
-private final class MailContainer(flags: List[String])
-    extends GenericContainer[MailContainer](DockerImageName.parse(MailServer.Image)) {
-  withExposedPorts(MailServer.Smtp, MailServer.Api)
-  withCommand(flags: _*)
-  waitingFor(Wait.forHttp("/readyz").forPort(MailServer.Api).forStatusCode(200))
 }
 
 /** A mail server in a container, on ports the host allocates, so no port is ever guessed. */
@@ -79,15 +70,40 @@ object MailServer {
   def resource(flags: List[String], mount: Option[Path] = None): Resource[IO, MailServer] =
     (
       Resource.make(IO.blocking {
-        val container = new MailContainer(flags)
-        mount.foreach(dir => container.withCopyFileToContainer(MountableFile.forHostPath(dir), "/etc/mail"))
-        container.start()
-        container
-      })(container => IO.blocking(container.stop())),
+        val ports = List("-p", s"127.0.0.1::$Smtp", "-p", s"127.0.0.1::$Api")
+        val id = output("docker" :: "create" :: ports ::: Image :: flags)
+        mount.foreach(dir => output(List("docker", "cp", s"$dir/.", s"$id:/etc/mail")))
+        output(List("docker", "start", id))
+        id
+      })(id => IO.blocking(run(List("docker", "rm", "-f", id))).void),
       Client.resource(Bound),
-    ).tupled.evalMap { case (container, http) =>
-      val host = container.getHost
-      IO.fromEither(Address.of(s"http://$host:${container.getMappedPort(Api)}").leftMap(new IllegalStateException(_)))
-        .map(api => new MailServer(host, container.getMappedPort(Smtp), api, http))
+    ).tupled.evalMap { case (id, http) =>
+      for {
+        smtp <- bound(id, Smtp)
+        api <- bound(id, Api).flatMap(at => IO.fromEither(Address.of(s"http://$at").leftMap(new IllegalStateException(_))))
+        _ <- ready(http, api, 60.seconds)
+      } yield new MailServer(smtp.takeWhile(_ != ':'), smtp.drop(smtp.lastIndexOf(':') + 1).toInt, api, http)
     }
+
+  private def bound(id: String, port: Int): IO[String] =
+    IO.blocking(output(List("docker", "port", id, s"$port/tcp")).linesIterator.next())
+
+  private def ready(http: Client, api: Address, left: FiniteDuration): IO[Unit] =
+    http.send(Request.get(api.path("readyz"), Bound)).map(_.status == 200).handleError(_ => false).flatMap {
+      case true                     => IO.unit
+      case false if left > 0.millis => IO.sleep(250.millis) *> ready(http, api, left - 250.millis)
+      case false                    => IO.raiseError(new IllegalStateException(s"no answer at $api"))
+    }
+
+  private def output(command: List[String]): String =
+    run(command) match {
+      case (0, text) => text.trim
+      case (_, text) => throw new IllegalStateException(text.trim)
+    }
+
+  private def run(command: List[String]): (Int, String) = {
+    val process = new ProcessBuilder(command: _*).redirectErrorStream(true).start()
+    val text = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
+    (process.waitFor(), text)
+  }
 }

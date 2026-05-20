@@ -36,7 +36,7 @@ lazy val smtp = project
   .in(file("modules/smtp"))
   .settings(commonSettings)
   .settings(name := "kots-notify-smtp")
-  .settings(libraryDependencies ++= testcontainers :+ httpClient % Test)
+  .settings(libraryDependencies += httpClient % Test)
   .dependsOn(core.jvm % "compile->compile;test->test")
 
 lazy val twilio = project
