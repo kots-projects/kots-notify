@@ -9,10 +9,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/kots-http-client
+          path: kots-http-client
+          token: ${{ secrets.SIBLINGS_TOKEN }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
           cache: sbt
       - uses: sbt/setup-sbt@v1
+      - name: publish the http client
+        working-directory: kots-http-client
+        run: sbt -batch +publishLocal
       - run: sbt test
