@@ -1,7 +1,10 @@
 import Dependencies.*
 
 lazy val commonSettings = Seq(
-  organization := "kots.notify",
+  organization := "io.github.kots-projects.notify",
+  publishTo := Some(Registry.publishing("kots-notify")),
+  credentials ++= Registry.credentials,
+  resolvers += Registry.resolver,
   version := "0.1.0-SNAPSHOT",
   scalaVersion := scala213,
   crossScalaVersions := Seq(scala213, scala3),
