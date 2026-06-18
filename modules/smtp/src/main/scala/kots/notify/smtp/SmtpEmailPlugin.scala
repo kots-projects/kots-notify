@@ -110,56 +110,22 @@ private final class SmtpSession(config: SmtpConfig) {
   private def login(credentials: SmtpCredentials, extensions: List[String]): IO[Unit] =
     SmtpSession.mechanism(extensions) match {
       case Some("PLAIN") =>
-        command(s"AUTH PLAIN ${SmtpSession.base64(s"\u0000${credentials.user}\u0000${credentials.password}")}", SmtpCode.Authenticated).void
+        command(s"AUTH PLAIN ${SmtpMail.base64(s"\u0000${credentials.user}\u0000${credentials.password}")}", SmtpCode.Authenticated).void
       case Some(_) =>
         command("AUTH LOGIN", SmtpCode.Challenge) *>
-          command(SmtpSession.base64(credentials.user), SmtpCode.Challenge) *>
-          command(SmtpSession.base64(credentials.password), SmtpCode.Authenticated).void
+          command(SmtpMail.base64(credentials.user), SmtpCode.Challenge) *>
+          command(SmtpMail.base64(credentials.password), SmtpCode.Authenticated).void
       case None => IO.raiseError(new IllegalStateException(s"smtp offers no login this client speaks: ${extensions.mkString(", ")}"))
     }
 
   def to(address: String): IO[Unit] = command(s"RCPT TO:<$address>", SmtpCode.Ok).void
 
   def data(from: String, recipient: String, message: RenderedMessage): IO[Unit] =
-    (command("DATA", SmtpCode.StartInput) *> IO.realTimeInstant).flatMap(sent => IO.blocking {
-      SmtpSession.line(writer, s"Date: ${SmtpSession.date(sent)}")
-      SmtpSession.line(writer, s"Message-ID: <${java.util.UUID.randomUUID()}@${config.client}>")
-      SmtpSession.line(writer, s"From: <$from>")
-      SmtpSession.line(writer, s"To: <$recipient>")
-      SmtpSession.line(writer, s"Subject: ${SmtpSession.encoded(message.subject)}")
-      SmtpSession.line(writer, "MIME-Version: 1.0")
-      message.calendar match {
-        case None =>
-          SmtpSession.line(writer, "Content-Type: text/plain; charset=utf-8")
-          SmtpSession.line(writer, SmtpSession.Quoted)
-          SmtpSession.line(writer, "")
-          SmtpSession.text(writer, message.body)
-        case Some(calendar) =>
-          val boundary = s"=_${java.util.UUID.randomUUID().toString}"
-          SmtpSession.line(writer, s"""Content-Type: multipart/mixed; boundary="$boundary"""")
-          SmtpSession.line(writer, "")
-          SmtpSession.line(writer, s"--$boundary")
-          SmtpSession.line(writer, "Content-Type: text/plain; charset=utf-8")
-          SmtpSession.line(writer, SmtpSession.Quoted)
-          SmtpSession.line(writer, "")
-          SmtpSession.text(writer, message.body)
-          SmtpSession.line(writer, "")
-          SmtpSession.line(writer, s"--$boundary")
-          SmtpSession.line(
-            writer,
-            s"""Content-Type: text/calendar; charset=utf-8; method=${SmtpSession.method(calendar)}; name="${config.attachment}"""",
-          )
-          SmtpSession.line(writer, s"""Content-Disposition: attachment; filename="${config.attachment}"""")
-          SmtpSession.line(writer, SmtpSession.Quoted)
-          SmtpSession.line(writer, "")
-          SmtpSession.text(writer, calendar)
-          SmtpSession.line(writer, "")
-          SmtpSession.line(writer, s"--$boundary--")
-      }
-      SmtpSession.line(writer, ".")
-      writer.flush()
-      ()
-    }) *> expect(SmtpCode.Ok).void
+    command("DATA", SmtpCode.StartInput) *>
+      (IO.realTimeInstant, IO.randomUUID, IO.randomUUID).mapN(SmtpStamp.apply).flatMap { stamp =>
+        val envelope = SmtpEnvelope(from, recipient, config.client, config.attachment)
+        IO.blocking(SmtpSession.lines(writer, SmtpMail.lines(envelope, message, stamp)))
+      } *> expect(SmtpCode.Ok).void
 
   def quit(): IO[Unit] =
     IO(writer != null).ifM(command("QUIT", SmtpCode.Closing).attempt.void, IO.unit) *> IO.blocking {
@@ -184,6 +150,12 @@ private object SmtpSession {
 
   def line(writer: PrintWriter, text: String): Unit = {
     writer.print(text + End)
+    writer.flush()
+  }
+
+  /** Many lines in one write, each ended in crlf. */
+  def lines(writer: PrintWriter, texts: List[String]): Unit = {
+    writer.print(texts.map(_ + End).mkString)
     writer.flush()
   }
 
@@ -212,60 +184,6 @@ private object SmtpSession {
       .toSet
     List("PLAIN", "LOGIN").find(offered.contains)
   }
-
-  def base64(raw: String): String = java.util.Base64.getEncoder.encodeToString(raw.getBytes(StandardCharsets.UTF_8))
-
-  /** The moment a mail was sent, as its Date header carries it. */
-  def date(sent: java.time.Instant): String =
-    java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(sent.atZone(java.time.ZoneOffset.UTC))
-
-  val Quoted = "Content-Transfer-Encoding: quoted-printable"
-
-  /** A text written line by line, quoted, and doubled where a line begins with a dot. */
-  def text(writer: PrintWriter, text: String): Unit =
-    text.linesIterator.flatMap(quoted).foreach(line => SmtpSession.line(writer, escaped(line)))
-
-  /** One line quoted-printable, broken softly so no encoded line exceeds 76 characters. */
-  def quoted(line: String): List[String] = {
-    val bytes = line.getBytes(StandardCharsets.UTF_8)
-    val tokens = bytes.indices.map { index =>
-      val octet = bytes(index) & 0xff
-      val blank = octet == ' '.toInt || octet == '\t'.toInt
-      if ((octet >= 33 && octet <= 126 && octet != '='.toInt) || (blank && index < bytes.length - 1)) octet.toChar.toString
-      else f"=$octet%02X"
-    }
-    val lines = tokens.foldLeft(List("")) { (held, token) =>
-      if (held.head.length + token.length <= 75) (held.head + token) :: held.tail
-      else token :: s"${held.head}=" :: held.tail
-    }
-    lines.reverse
-  }
-
-  def escaped(line: String): String = if (line.startsWith(".")) s".$line" else line
-
-  /** The method the attached calendar declares, which the part must name for a mail client to act on it. */
-  def method(calendar: String): String =
-    calendar.linesIterator
-      .map(_.trim)
-      .find(_.startsWith("METHOD:"))
-      .map(_.dropWhile(_ != ':').drop(1).trim)
-      .filter(_.nonEmpty)
-      .getOrElse("REQUEST")
-
-  /** A subject as encoded words of at most 75 characters, folded, split between characters. */
-  def encoded(subject: String): String =
-    if (subject.forall(character => character.toInt < 128 && !character.isControl)) subject
-    else {
-      val characters = subject.codePoints.toArray.toList.map(point => new String(Character.toChars(point)))
-      val chunks = characters.foldLeft(List("")) { (held, character) =>
-        if ((held.head + character).getBytes(StandardCharsets.UTF_8).length <= WordOctets) (held.head + character) :: held.tail
-        else character :: held
-      }
-      chunks.reverse.map(chunk => s"=?utf-8?B?${base64(chunk)}?=").mkString("\r\n ")
-    }
-
-  /** The octets one encoded word carries: 45 encode to 60 characters, 72 with the markers. */
-  private val WordOctets = 45
 }
 
 /** Email over SMTP, one conversation per message. */
