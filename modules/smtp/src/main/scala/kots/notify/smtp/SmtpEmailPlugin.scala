@@ -1,168 +1,44 @@
 package kots.notify.smtp
 
 import cats.effect.IO
-import cats.effect.Resource
 import cats.syntax.all._
 import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, RenderedMessage}
-
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.PrintWriter
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.nio.charset.StandardCharsets
-import java.time.Duration
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocket
-
-/** A login whose password never shows when printed. */
-final case class SmtpCredentials(user: String, password: String) {
-  override def toString: String = s"SmtpCredentials($user, ***)"
-}
-
-/** How a conversation is protected: in the clear, upgraded, or encrypted from the start. */
-sealed abstract class SmtpSecurity extends Product with Serializable
-
-object SmtpSecurity {
-
-  case object Plain extends SmtpSecurity
-
-  final case class StartTls(context: SSLContext) extends SmtpSecurity
-
-  final case class Tls(context: SSLContext) extends SmtpSecurity
-}
-
-/** Where the server is, who sends, and how the client introduces itself. */
-final case class SmtpConfig(
-    host: String,
-    port: Int,
-    from: String,
-    timeout: Duration,
-    client: String,
-    attachment: String,
-    credentials: Option[SmtpCredentials],
-    security: SmtpSecurity,
-)
-
-/** One SMTP conversation: the greeting, one message, and the codes the server answers. */
-private final class SmtpSession(config: SmtpConfig) {
-
-  private val plain = new Socket
-  private var socket: Socket = plain
-  private var reader: BufferedReader = _
-  private var writer: PrintWriter = _
-
-  def connect(from: String): IO[Unit] =
-    open *> expect(SmtpCode.Ready) *> greet.flatMap(secure).flatMap(extensions => config.credentials.traverse_(login(_, extensions))) *>
-      command(s"MAIL FROM:<$from>", SmtpCode.Ok).void
-
-  private def open: IO[Unit] =
-    IO.blocking {
-      plain.connect(new InetSocketAddress(config.host, config.port), config.timeout.toMillis.toInt)
-      plain.setSoTimeout(config.timeout.toMillis.toInt)
-      config.security match {
-        case SmtpSecurity.Tls(context) => attach(wrap(context))
-        case _                         => attach(plain)
-      }
-    }
-
-  private def greet: IO[SmtpExtensions] = command(s"EHLO ${config.client}", SmtpCode.Ok).map(SmtpExtensions.of)
-
-  private def secure(extensions: SmtpExtensions): IO[SmtpExtensions] =
-    config.security match {
-      case SmtpSecurity.StartTls(context) if extensions.startTls =>
-        command("STARTTLS", SmtpCode.Ready) *> IO.blocking(attach(wrap(context))) *> greet
-      case SmtpSecurity.StartTls(_) =>
-        IO.raiseError(SmtpFailure.Unsupported("STARTTLS", extensions.offered))
-      case _ => IO.pure(extensions)
-    }
-
-  private def wrap(context: SSLContext): Socket = {
-    val tls = context.getSocketFactory.createSocket(plain, config.host, config.port, true).asInstanceOf[SSLSocket]
-    val parameters = tls.getSSLParameters
-    parameters.setEndpointIdentificationAlgorithm("HTTPS")
-    tls.setSSLParameters(parameters)
-    tls.startHandshake()
-    tls
-  }
-
-  private def attach(connected: Socket): Unit = {
-    socket = connected
-    reader = new BufferedReader(new InputStreamReader(connected.getInputStream, StandardCharsets.UTF_8))
-    writer = new PrintWriter(connected.getOutputStream, true, StandardCharsets.UTF_8)
-  }
-
-  private def login(credentials: SmtpCredentials, extensions: SmtpExtensions): IO[Unit] =
-    extensions.mechanism match {
-      case Some(mechanism) => mechanism.exchange(credentials).traverse_(step => command(step.command, step.expected))
-      case None            => IO.raiseError(SmtpFailure.Unsupported("login this client speaks", extensions.offered))
-    }
-
-  def to(address: String): IO[Unit] = command(s"RCPT TO:<$address>", SmtpCode.Ok).void
-
-  def data(from: String, recipient: String, message: RenderedMessage): IO[Unit] =
-    command("DATA", SmtpCode.StartInput) *>
-      (IO.realTimeInstant, IO.randomUUID, IO.randomUUID).mapN(SmtpStamp.apply).flatMap { stamp =>
-        val envelope = SmtpEnvelope(from, recipient, config.client, config.attachment)
-        IO.blocking(SmtpSession.lines(writer, SmtpMail.lines(envelope, message, stamp)))
-      } *> expect(SmtpCode.Ok).void
-
-  def quit(): IO[Unit] =
-    IO(writer != null).ifM(command("QUIT", SmtpCode.Closing).attempt.void, IO.unit) *> IO.blocking {
-      socket.close()
-      plain.close()
-    }
-
-  private def command(line: String, expected: Int): IO[SmtpReply] =
-    IO.blocking(SmtpSession.line(writer, line)) *> expect(expected)
-
-  private def expect(expected: Int): IO[SmtpReply] =
-    SmtpReply.read(IO.blocking(Option(reader.readLine()))).flatTap { reply =>
-      IO.raiseError(SmtpFailure.Rejected(reply, expected)).whenA(reply.code != expected)
-    }
-}
-
-private object SmtpSession {
-
-  /** Every line of an smtp conversation ends in crlf: a server reads a bare lf as part of the line
-    * it is still waiting for, and waits for the end of the message that never arrives. */
-  val End = "\r\n"
-
-  def line(writer: PrintWriter, text: String): Unit = {
-    writer.print(text + End)
-    writer.flush()
-  }
-
-  /** Many lines in one write, each ended in crlf. */
-  def lines(writer: PrintWriter, texts: List[String]): Unit = {
-    writer.print(texts.map(_ + End).mkString)
-    writer.flush()
-  }
-}
 
 /** Email over SMTP, one conversation per message. */
 final class SmtpEmailPlugin(config: SmtpConfig) extends NotificationPlugin[IO] {
 
+  private val sender: Either[String, Recipient] = Recipient.email(config.from)
+
   def channel: Channel = Channel.Email
 
   def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
-    Recipient.email(config.from) match {
-      case Left(reason) => IO.pure(DeliveryOutcome.Refused(s"smtp sender is not an address: $reason"))
-      case Right(from)  => deliver(from.address, recipient, message)
-    }
+    sender.fold(
+      reason => IO.pure(DeliveryOutcome.Refused(s"smtp sender is not an address: $reason")),
+      from => deliver(SmtpEnvelope(from.address, recipient.address, config.client, config.attachment), message),
+    )
 
-  private def deliver(from: String, recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
-    session.use(s => s.connect(from) *> s.to(recipient.address) *> s.data(from, recipient.address, message))
-      .attempt
-      .map {
-        case Right(_)                                     => DeliveryOutcome.Delivered
-        case Left(error: java.io.IOException)             => DeliveryOutcome.Refused(s"smtp transport failed: ${error.getMessage}")
-        case Left(SmtpFailure.Closed)                     => DeliveryOutcome.Refused(s"smtp transport failed: ${SmtpFailure.Closed.reason}")
-        case Left(garbled: SmtpFailure.Garbled)           => DeliveryOutcome.Refused(s"smtp transport failed: ${garbled.reason}")
-        case Left(failure: SmtpFailure)                   => DeliveryOutcome.Refused(s"smtp refused the message: ${failure.reason}")
-        case Left(error)                                  => DeliveryOutcome.Refused(s"smtp failed: ${error.getMessage}")
+  private def deliver(envelope: SmtpEnvelope, message: RenderedMessage): IO[DeliveryOutcome] =
+    SmtpConversation
+      .open(config)
+      .use { wire =>
+        SmtpConversation.envelope(envelope.from, envelope.recipient).traverse_(wire.step) *>
+          SmtpEmailPlugin.stamp.flatMap(stamp => wire.write(SmtpMail.lines(envelope, message, stamp))) *>
+          wire.expect(SmtpCode.Ok)
       }
+      .attempt
+      .map(_.fold(SmtpEmailPlugin.refusal, _ => DeliveryOutcome.Delivered))
+}
 
-  private def session: Resource[IO, SmtpSession] =
-    Resource.make(IO(new SmtpSession(config)))(s => s.quit())
+private object SmtpEmailPlugin {
+
+  private val stamp: IO[SmtpStamp] = (IO.realTimeInstant, IO.randomUUID, IO.randomUUID).mapN(SmtpStamp.apply)
+
+  private def refusal(error: Throwable): DeliveryOutcome =
+    DeliveryOutcome.Refused(error match {
+      case transport: java.io.IOException => s"smtp transport failed: ${transport.getMessage}"
+      case SmtpFailure.Closed            => s"smtp transport failed: ${SmtpFailure.Closed.reason}"
+      case garbled: SmtpFailure.Garbled  => s"smtp transport failed: ${garbled.reason}"
+      case failure: SmtpFailure          => s"smtp refused the message: ${failure.reason}"
+      case other                         => s"smtp failed: ${other.getMessage}"
+    })
 }
