@@ -68,7 +68,7 @@ private final class SmtpSession(host: String, port: Int, timeout: Duration) {
       ()
     } *> read(250)
 
-  def quit(): IO[Unit] = command("QUIT", 221).attempt.void
+  def quit(): IO[Unit] = command("QUIT", 221).attempt.void *> IO.blocking(socket.close())
 
   private def command(line: String, expected: Int): IO[Unit] =
     IO.blocking { SmtpSession.line(writer, line) } *> read(expected)

@@ -78,6 +78,15 @@ class SmtpEmailPluginSpec extends FunSuite {
     assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
   }
 
+  test("a finished conversation leaves no socket open") {
+    val os = java.lang.management.ManagementFactory.getOperatingSystemMXBean.asInstanceOf[com.sun.management.UnixOperatingSystemMXBean]
+    val sender = plugin()
+    val before = os.getOpenFileDescriptorCount
+    (1 to 50).foreach(_ => assertEquals(sender.send(ada, message).unsafeRunSync(), DeliveryOutcome.Delivered))
+    val opened = os.getOpenFileDescriptorCount - before
+    assert(opened < 25, s"$opened descriptors stayed open after 50 conversations")
+  }
+
   test("the plugin serves the email channel") {
     assertEquals(plugin().channel, Channel.Email)
   }
