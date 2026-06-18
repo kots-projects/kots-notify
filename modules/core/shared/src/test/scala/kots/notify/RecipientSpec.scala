@@ -16,6 +16,12 @@ class RecipientSpec extends FunSuite {
     assert(Recipient.email("   ").isLeft)
   }
 
+  test("an email address that would break the mail envelope is refused") {
+    assert(Recipient.email("ada@example.test\r\nRCPT TO:<eve@example.test>").isLeft)
+    assert(Recipient.email("ada@example.test>").isLeft)
+    assert(Recipient.email("ada smith@example.test").isLeft)
+  }
+
   test("an sms address carries a country code and only its digits") {
     val held = Recipient.sms("+44 7700 900123").toOption.get
     assertEquals(held.channel, Channel.Sms)
