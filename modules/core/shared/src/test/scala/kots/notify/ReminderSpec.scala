@@ -56,7 +56,7 @@ class ReminderSpec extends FunSuite {
 
   test("a sweep tells every party it knows and counts the ones it told") {
     val notifier = new RecordingNotifier(Right(DeliveryOutcome.Delivered))
-    val sweep = sweepOf(List(Slot("a"), Slot("b")), Map("a" -> party(Channel.Email, "ada@cita.test")), notifier)
+    val sweep = sweepOf(List(Slot("a"), Slot("b")), Map("a" -> party(Channel.Email, "ada@example.test")), notifier)
     assertEquals(sweep.run(from, until), 1)
     assertEquals(notifier.told.size, 1)
     assertEquals(notifier.told.head._2.subject, "Check-up")
@@ -71,7 +71,7 @@ class ReminderSpec extends FunSuite {
 
   test("a refused notification is not counted, so the sweep answers what was told") {
     val notifier = new RecordingNotifier(Left(NotificationRefusal.NoPluginFor(Channel.Email)))
-    val sweep = sweepOf(List(Slot("a")), Map("a" -> party(Channel.Email, "ada@cita.test")), notifier)
+    val sweep = sweepOf(List(Slot("a")), Map("a" -> party(Channel.Email, "ada@example.test")), notifier)
     assertEquals(sweep.run(from, until), 0)
     assertEquals(notifier.told.size, 1)
   }
