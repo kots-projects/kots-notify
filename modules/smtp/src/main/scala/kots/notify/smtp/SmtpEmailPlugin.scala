@@ -12,10 +12,24 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 
 /** A login whose password never shows when printed. */
 final case class SmtpCredentials(user: String, password: String) {
   override def toString: String = s"SmtpCredentials($user, ***)"
+}
+
+/** How a conversation is protected: in the clear, upgraded, or encrypted from the start. */
+sealed abstract class SmtpSecurity extends Product with Serializable
+
+object SmtpSecurity {
+
+  case object Plain extends SmtpSecurity
+
+  final case class StartTls(context: SSLContext) extends SmtpSecurity
+
+  final case class Tls(context: SSLContext) extends SmtpSecurity
 }
 
 /** Where the server is, who sends, and how the client introduces itself. */
@@ -27,6 +41,7 @@ final case class SmtpConfig(
     client: String,
     attachment: String,
     credentials: Option[SmtpCredentials],
+    security: SmtpSecurity,
 )
 
 /** One reply: its code and the text of each of its lines. */
@@ -47,18 +62,50 @@ private object SmtpCode {
 /** One SMTP conversation: the greeting, one message, and the codes the server answers. */
 private final class SmtpSession(config: SmtpConfig) {
 
-  private val socket = new Socket
-  private lazy val reader = new BufferedReader(new InputStreamReader(socket.getInputStream, StandardCharsets.UTF_8))
-  private lazy val writer = new PrintWriter(socket.getOutputStream, true, StandardCharsets.UTF_8)
+  private val plain = new Socket
+  private var socket: Socket = plain
+  private var reader: BufferedReader = _
+  private var writer: PrintWriter = _
 
   def connect(from: String): IO[Unit] =
-    IO.blocking {
-      socket.connect(new InetSocketAddress(config.host, config.port), config.timeout.toMillis.toInt)
-      socket.setSoTimeout(config.timeout.toMillis.toInt)
-      ()
-    } *> expect(SmtpCode.Ready) *> command(s"EHLO ${config.client}", SmtpCode.Ok)
-      .flatMap(greeted => config.credentials.traverse_(login(_, greeted.lines.drop(1)))) *>
+    open *> expect(SmtpCode.Ready) *> greet.flatMap(secure).flatMap(extensions => config.credentials.traverse_(login(_, extensions))) *>
       command(s"MAIL FROM:<$from>", SmtpCode.Ok).void
+
+  private def open: IO[Unit] =
+    IO.blocking {
+      plain.connect(new InetSocketAddress(config.host, config.port), config.timeout.toMillis.toInt)
+      plain.setSoTimeout(config.timeout.toMillis.toInt)
+      config.security match {
+        case SmtpSecurity.Tls(context) => attach(wrap(context))
+        case _                         => attach(plain)
+      }
+    }
+
+  private def greet: IO[List[String]] = command(s"EHLO ${config.client}", SmtpCode.Ok).map(_.lines.drop(1))
+
+  private def secure(extensions: List[String]): IO[List[String]] =
+    config.security match {
+      case SmtpSecurity.StartTls(context) if extensions.exists(_.equalsIgnoreCase("STARTTLS")) =>
+        command("STARTTLS", SmtpCode.Ready) *> IO.blocking(attach(wrap(context))) *> greet
+      case SmtpSecurity.StartTls(_) =>
+        IO.raiseError(new IllegalStateException(s"smtp offers no STARTTLS: ${extensions.mkString(", ")}"))
+      case _ => IO.pure(extensions)
+    }
+
+  private def wrap(context: SSLContext): Socket = {
+    val tls = context.getSocketFactory.createSocket(plain, config.host, config.port, true).asInstanceOf[SSLSocket]
+    val parameters = tls.getSSLParameters
+    parameters.setEndpointIdentificationAlgorithm("HTTPS")
+    tls.setSSLParameters(parameters)
+    tls.startHandshake()
+    tls
+  }
+
+  private def attach(connected: Socket): Unit = {
+    socket = connected
+    reader = new BufferedReader(new InputStreamReader(connected.getInputStream, StandardCharsets.UTF_8))
+    writer = new PrintWriter(connected.getOutputStream, true, StandardCharsets.UTF_8)
+  }
 
   private def login(credentials: SmtpCredentials, extensions: List[String]): IO[Unit] =
     SmtpSession.mechanism(extensions) match {
@@ -109,7 +156,11 @@ private final class SmtpSession(config: SmtpConfig) {
       ()
     } *> expect(SmtpCode.Ok).void
 
-  def quit(): IO[Unit] = command("QUIT", SmtpCode.Closing).attempt.void *> IO.blocking(socket.close())
+  def quit(): IO[Unit] =
+    IO(writer != null).ifM(command("QUIT", SmtpCode.Closing).attempt.void, IO.unit) *> IO.blocking {
+      socket.close()
+      plain.close()
+    }
 
   private def command(line: String, expected: Int): IO[SmtpReply] =
     IO.blocking(SmtpSession.line(writer, line)) *> expect(expected)
