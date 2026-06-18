@@ -45,4 +45,35 @@ class SmtpMailSpec extends FunSuite {
     assert(lines.contains("""Content-Type: text/calendar; charset=utf-8; method=CANCEL; name="appointment.ics""""), lines.toString)
     assertEquals(lines.takeRight(2), List(s"--$boundary--", "."))
   }
+
+  test("a line is quoted where it must be, and broken softly before it grows too long") {
+    assertEquals(SmtpMail.quoted("plain text"), List("plain text"))
+    assertEquals(SmtpMail.quoted("Grüße = 1 "), List("Gr=C3=BC=C3=9Fe =3D 1=20"))
+    val broken = SmtpMail.quoted("x" * 200)
+    assert(broken.forall(_.length <= 76), broken.toString)
+    assertEquals(broken.map(_.stripSuffix("=")).mkString, "x" * 200)
+  }
+
+  test("a subject outside ascii travels as an encoded word, so a client reads it") {
+    assertEquals(SmtpMail.encoded("Appointment confirmed"), "Appointment confirmed")
+    assertEquals(SmtpMail.encoded("Termin bestätigt"), "=?utf-8?B?VGVybWluIGJlc3TDpHRpZ3Q=?=")
+  }
+
+  test("a long subject outside ascii is folded into words a client accepts, split between characters") {
+    val subject = "Terminbestätigung für Grüße aus Zürich " * 4 + "😀"
+    val words = SmtpMail.encoded(subject).split("\r\n ").toList
+    assert(words.size > 1 && words.forall(_.length <= 75), words.toString)
+    val decoded = words.map(word => new String(java.util.Base64.getDecoder.decode(word.stripPrefix("=?utf-8?B?").stripSuffix("?=")), "UTF-8"))
+    assertEquals(decoded.mkString, subject)
+  }
+
+  test("the attached calendar declares the method it carries, and REQUEST when it declares none") {
+    assertEquals(SmtpMail.method("BEGIN:VCALENDAR\nMETHOD:CANCEL\nEND:VCALENDAR"), "CANCEL")
+    assertEquals(SmtpMail.method("BEGIN:VCALENDAR\nEND:VCALENDAR"), "REQUEST")
+  }
+
+  test("a line that begins with a dot is doubled, so it is not read as the end of the message") {
+    assertEquals(SmtpMail.escaped(".hidden"), "..hidden")
+    assertEquals(SmtpMail.escaped("plain"), "plain")
+  }
 }
