@@ -41,15 +41,11 @@ final class ReminderSweep[F[_]: Monad, A, N](
 ) {
 
   def run(from: Instant, until: Instant): F[Int] =
-    due.due(from, until).flatMap { appointments =>
-      appointments.foldLeft(Monad[F].pure(0)) { (carried, appointment) =>
-        carried.flatMap(count => remind(appointment).map(sent => count + (if (sent) 1 else 0)))
-      }
-    }
+    due.due(from, until).flatMap(_.traverse(remind)).map(_.count(identity))
 
   private def remind(appointment: A): F[Boolean] =
     contacts.of(appointment).flatMap {
-      case None => Monad[F].pure(false)
+      case None => false.pure[F]
       case Some(party) =>
         notifier.notify(party.recipient, render(appointment, party)).map(_.isRight)
     }
