@@ -3,7 +3,6 @@ package kots.notify.mem
 import cats.effect.IO
 import cats.effect.kernel.Ref
 import cats.effect.unsafe.implicits.global
-import cats.syntax.all._
 import kots.notify._
 import munit.FunSuite
 
