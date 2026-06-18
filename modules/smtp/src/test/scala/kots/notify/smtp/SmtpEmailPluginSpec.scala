@@ -56,6 +56,15 @@ class SmtpEmailPluginSpec extends FunSuite {
     assert(body.contains("METHOD:CANCEL"), body)
   }
 
+  test("a mail is stamped with the moment it was sent and an id under the client's name") {
+    val before = java.time.Instant.now.minusSeconds(1).truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+    assertEquals(plugin().send(ada, message).unsafeRunSync(), DeliveryOutcome.Delivered)
+    val mail = smtp.messages.head
+    val date = mail.header("date").map(java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.parse(_)).map(java.time.Instant.from)
+    assert(date.exists(at => !at.isBefore(before) && !at.isAfter(java.time.Instant.now)), mail.headers.toString)
+    assert(mail.header("message-id").exists(_.matches("<[0-9a-f-]{36}@client\\.example\\.test>")), mail.headers.toString)
+  }
+
   test("the client greets the server with the name it is configured with") {
     assertEquals(plugin().send(ada, message).unsafeRunSync(), DeliveryOutcome.Delivered)
     val received = smtp.messages.head.header("received")
