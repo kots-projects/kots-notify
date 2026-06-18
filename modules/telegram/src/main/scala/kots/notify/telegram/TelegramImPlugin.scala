@@ -1,14 +1,13 @@
 package kots.notify.telegram
 
 import cats.effect.IO
-import cats.syntax.all._
-import kots.http.{Client, Header, Request}
+import kots.http.{Address, Body, Client, Header, Method, Request, Unexpected}
 import kots.notify.{Channel, DeliveryOutcome, Json, NotificationPlugin, Recipient, RenderedMessage}
 
 import java.time.Duration
 
 /** The Telegram bot that sends a message, and where its api is reached. */
-final case class TelegramConfig(botToken: String, baseUri: String, timeout: Duration)
+final case class TelegramConfig(botToken: String, base: Address, timeout: Duration)
 
 /** A message sent to a Telegram chat by a bot. */
 final class TelegramImPlugin(config: TelegramConfig) extends NotificationPlugin[IO] {
@@ -19,21 +18,21 @@ final class TelegramImPlugin(config: TelegramConfig) extends NotificationPlugin[
     Client
       .send(
         Request(
-          uri = s"${config.baseUri}/bot${config.botToken}/sendMessage",
-          method = "POST",
-          contentType = Some("application/json"),
-          headers = List(Header("Accept", "application/json")),
-          body = TelegramImPlugin.payload(recipient.address, message.body),
-          timeout = config.timeout,
+          config.base.path(s"bot${config.botToken}", "sendMessage"),
+          Method.Post,
+          List(Header("Accept", "application/json")),
+          Body.Text("application/json", TelegramImPlugin.payload(recipient.address, message.body)),
+          config.timeout,
         ),
         config.timeout,
       )
+      .flatMap(reply => IO.fromEither(reply.expect(200)))
       .attempt
       .map {
-        case Right(response) if response.status == 200 => DeliveryOutcome.Delivered
-        case Right(response)                          => DeliveryOutcome.Refused(s"telegram answered ${response.status}")
-        case Left(error: java.io.IOException)         => DeliveryOutcome.Refused(s"telegram transport failed: ${error.getMessage}")
-        case Left(error)                              => DeliveryOutcome.Refused(s"telegram failed: ${error.getMessage}")
+        case Right(_)                         => DeliveryOutcome.Delivered
+        case Left(Unexpected(reply))          => DeliveryOutcome.Refused(s"telegram answered ${reply.status}")
+        case Left(error: java.io.IOException) => DeliveryOutcome.Refused(s"telegram transport failed: ${error.getMessage}")
+        case Left(error)                      => DeliveryOutcome.Refused(s"telegram failed: ${error.getMessage}")
       }
 }
 

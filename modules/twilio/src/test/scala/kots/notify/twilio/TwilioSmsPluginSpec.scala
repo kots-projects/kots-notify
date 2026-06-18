@@ -1,68 +1,64 @@
 package kots.notify.twilio
 
-import cats.effect.unsafe.implicits.global
+import cats.effect.IO
+import kots.http.Address
+import kots.http.testkit.{Answer, StubServer}
 import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
-import munit.FunSuite
+import munit.CatsEffectSuite
 
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.Base64
 
-/** SMS over the Twilio messages API, driven against a target on a port the kernel allocates. */
-class TwilioSmsPluginSpec extends munit.FunSuite {
+/** SMS over the Twilio messages API, driven against a stub that answers as told. */
+class TwilioSmsPluginSpec extends CatsEffectSuite {
+
+  private val stub = ResourceFunFixture(StubServer.resource)
 
   private val message = RenderedMessage("Booking reminder", "Check-up with Dr A on 2026-10-02T09:00Z")
 
-  private def pluginFor(baseUri: String, timeout: Duration = Duration.ofSeconds(10)) =
-    new TwilioSmsPlugin(TwilioConfig("AC1", "token1", "+441234000000", baseUri, timeout))
+  private val recipient = Recipient.sms("+44 7700 900123").fold(fail(_), identity)
 
-  test("a delivered sms posts the message to the account's messages endpoint") {
-    val server = new kots.notify.TestHttpServer(201).start()
-    try {
-      val recipient = Recipient.sms("+44 7700 900123").toOption.get
-      assertEquals(pluginFor(server.baseUri).send(recipient, message).unsafeRunSync(), DeliveryOutcome.Delivered)
-      val request = server.requests
-      assertEquals(request.size, 1)
-      assertEquals(request.head.method, "POST")
-      assertEquals(request.head.path, "/2010-04-01/Accounts/AC1/Messages.json")
-      assertEquals(request.head.contentType, "application/x-www-form-urlencoded")
-      assert(request.head.body.contains("To=%2B447700900123"), request.head.body)
-      assert(request.head.body.contains("From=%2B441234000000"), request.head.body)
-      assert(request.head.body.contains("Check-up"), request.head.body)
-    } finally server.stop()
+  private def address(text: String): Address = Address.of(text).fold(fail(_), identity)
+
+  private def plugin(base: String, timeout: Duration = Duration.ofSeconds(10)) =
+    new TwilioSmsPlugin(TwilioConfig("AC1", "token1", "+441234000000", address(base), timeout))
+
+  stub.test("a delivered sms posts the message as a form to the account's messages endpoint") { server =>
+    (server.next(Answer.of(201, "{}")) *> plugin(server.baseUri).send(recipient, message)).product(server.take).map { case (outcome, query) =>
+      assertEquals(outcome, DeliveryOutcome.Delivered)
+      assertEquals((query.method, query.path), ("POST", "/2010-04-01/Accounts/AC1/Messages.json"))
+      assertEquals(query.header("Content-Type"), Some("application/x-www-form-urlencoded"))
+      assertEquals(query.body, "Body=Check-up%20with%20Dr%20A%20on%202026-10-02T09%3A00Z&From=%2B441234000000&To=%2B447700900123")
+    }
   }
 
-  test("the request carries the account credentials as basic authorization") {
-    val server = new kots.notify.TestHttpServer(201).start()
-    try {
-      val recipient = Recipient.sms("+447700900123").toOption.get
-      pluginFor(server.baseUri).send(recipient, message).unsafeRunSync()
+  stub.test("the request carries the account credentials as basic authorization") { server =>
+    (server.next(Answer.of(201, "{}")) *> plugin(server.baseUri).send(recipient, message) *> server.take).map { query =>
       val expected = Base64.getEncoder.encodeToString("AC1:token1".getBytes(StandardCharsets.UTF_8))
-      assertEquals(server.requests.head.authorization, s"Basic $expected")
-    } finally server.stop()
+      assertEquals(query.header("Authorization"), Some(s"Basic $expected"))
+    }
+  }
+
+  stub.test("an account id that would climb the path stays one segment") { server =>
+    val climbing = new TwilioSmsPlugin(TwilioConfig("../AC1", "token1", "+441234000000", address(server.baseUri), Duration.ofSeconds(10)))
+    (server.next(Answer.of(201, "{}")) *> climbing.send(recipient, message) *> server.take)
+      .map(query => assertEquals(query.path, "/2010-04-01/Accounts/..%2FAC1/Messages.json"))
   }
 
   test("the plugin serves the sms channel") {
-    assertEquals(pluginFor("http://127.0.0.1:1", Duration.ofSeconds(1)).channel, Channel.Sms)
+    assertEquals(plugin("http://127.0.0.1:1", Duration.ofSeconds(1)).channel, Channel.Sms)
   }
 
-  test("an api that answers with an error status is a refusal, not a delivery") {
-    val server = new kots.notify.TestHttpServer(401).start()
-    try {
-      val recipient = Recipient.sms("+447700900123").toOption.get
-      assertEquals(pluginFor(server.baseUri).send(recipient, message).unsafeRunSync(), DeliveryOutcome.Refused("twilio answered 401"))
-    } finally server.stop()
+  stub.test("an api that answers with an error status is a refusal, not a delivery") { server =>
+    (server.next(Answer.of(401, "{}")) *> plugin(server.baseUri).send(recipient, message))
+      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("twilio answered 401")))
   }
 
   test("an api that is not there is a refusal, not a raise") {
-    val server = new kots.notify.TestHttpServer(201).start()
-    val offline = new kots.notify.TestHttpServer(201).start()
-    val refusedAt = offline.baseUri
-    offline.stop()
-    try {
-      val recipient = Recipient.sms("+447700900123").toOption.get
-      val outcome = pluginFor(refusedAt, Duration.ofMillis(500)).send(recipient, message).unsafeRunSync()
-      assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
-    } finally server.stop()
+    StubServer.resource
+      .use(server => IO.pure(server.baseUri))
+      .flatMap(gone => plugin(gone, Duration.ofMillis(500)).send(recipient, message))
+      .map(outcome => assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString))
   }
 }
