@@ -131,16 +131,18 @@ private final class SmtpSession(config: SmtpConfig) {
       message.calendar match {
         case None =>
           SmtpSession.line(writer, "Content-Type: text/plain; charset=utf-8")
+          SmtpSession.line(writer, SmtpSession.Quoted)
           SmtpSession.line(writer, "")
-          message.body.linesIterator.foreach(line => SmtpSession.line(writer, SmtpSession.escaped(line)))
+          SmtpSession.text(writer, message.body)
         case Some(calendar) =>
           val boundary = s"=_${java.util.UUID.randomUUID().toString}"
           SmtpSession.line(writer, s"""Content-Type: multipart/mixed; boundary="$boundary"""")
           SmtpSession.line(writer, "")
           SmtpSession.line(writer, s"--$boundary")
           SmtpSession.line(writer, "Content-Type: text/plain; charset=utf-8")
+          SmtpSession.line(writer, SmtpSession.Quoted)
           SmtpSession.line(writer, "")
-          message.body.linesIterator.foreach(line => SmtpSession.line(writer, SmtpSession.escaped(line)))
+          SmtpSession.text(writer, message.body)
           SmtpSession.line(writer, "")
           SmtpSession.line(writer, s"--$boundary")
           SmtpSession.line(
@@ -148,8 +150,9 @@ private final class SmtpSession(config: SmtpConfig) {
             s"""Content-Type: text/calendar; charset=utf-8; method=${SmtpSession.method(calendar)}; name="${config.attachment}"""",
           )
           SmtpSession.line(writer, s"""Content-Disposition: attachment; filename="${config.attachment}"""")
+          SmtpSession.line(writer, SmtpSession.Quoted)
           SmtpSession.line(writer, "")
-          calendar.linesIterator.foreach(line => SmtpSession.line(writer, SmtpSession.escaped(line)))
+          SmtpSession.text(writer, calendar)
           SmtpSession.line(writer, "")
           SmtpSession.line(writer, s"--$boundary--")
       }
@@ -215,6 +218,28 @@ private object SmtpSession {
   /** The moment a mail was sent, as its Date header carries it. */
   def date(sent: java.time.Instant): String =
     java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(sent.atZone(java.time.ZoneOffset.UTC))
+
+  val Quoted = "Content-Transfer-Encoding: quoted-printable"
+
+  /** A text written line by line, quoted, and doubled where a line begins with a dot. */
+  def text(writer: PrintWriter, text: String): Unit =
+    text.linesIterator.flatMap(quoted).foreach(line => SmtpSession.line(writer, escaped(line)))
+
+  /** One line quoted-printable, broken softly so no encoded line exceeds 76 characters. */
+  def quoted(line: String): List[String] = {
+    val bytes = line.getBytes(StandardCharsets.UTF_8)
+    val tokens = bytes.indices.map { index =>
+      val octet = bytes(index) & 0xff
+      val blank = octet == ' '.toInt || octet == '\t'.toInt
+      if ((octet >= 33 && octet <= 126 && octet != '='.toInt) || (blank && index < bytes.length - 1)) octet.toChar.toString
+      else f"=$octet%02X"
+    }
+    val lines = tokens.foldLeft(List("")) { (held, token) =>
+      if (held.head.length + token.length <= 75) (held.head + token) :: held.tail
+      else token :: s"${held.head}=" :: held.tail
+    }
+    lines.reverse
+  }
 
   def escaped(line: String): String = if (line.startsWith(".")) s".$line" else line
 
