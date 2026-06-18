@@ -23,7 +23,8 @@ lazy val root = (project in file("."))
 
 lazy val core = crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Full).in(file("modules/core"))
   .settings(commonSettings)
-  .settings(name := "kots-notify-core")
+  .settings(name := "kots-notify-core", libraryDependencies --= common, libraryDependencies ++= crossCommon.value)
+  .jsSettings(libraryDependencies += javaTime.value, coverageEnabled := scalaVersion.value.startsWith("2."))
 
 lazy val mem = project
   .in(file("modules/mem"))
