@@ -1,0 +1,56 @@
+import Dependencies.*
+
+lazy val commonSettings = Seq(
+  organization := "kots.notify",
+  version := "0.1.0-SNAPSHOT",
+  scalaVersion := scala213,
+  crossScalaVersions := Seq(scala213, scala3),
+  libraryDependencies ++= common,
+  Compile / compile / scalacOptions ++= ScalacOptions.forVersion(scalaVersion.value),
+  Test / publishArtifact := false,
+  coverageEnabled := true,
+  coverageMinimumStmtTotal := 85,
+  coverageFailOnMinimum := true,
+)
+
+lazy val root = (project in file("."))
+  .settings(commonSettings)
+  .settings(name := "kots-notify", publish / skip := true)
+  .aggregate(core.jvm, core.js, mem, smtp, twilio, slack, telegram)
+
+lazy val core = crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Full).in(file("modules/core"))
+  .settings(commonSettings)
+  .settings(name := "kots-notify-core")
+
+lazy val mem = project
+  .in(file("modules/mem"))
+  .settings(commonSettings)
+  .settings(name := "kots-notify-mem")
+  .dependsOn(core.jvm % "compile->compile;test->test")
+
+lazy val smtp = project
+  .in(file("modules/smtp"))
+  .settings(commonSettings)
+  .settings(name := "kots-notify-smtp")
+  .dependsOn(core.jvm % "compile->compile;test->test")
+
+lazy val twilio = project
+  .in(file("modules/twilio"))
+  .settings(commonSettings)
+  .settings(name := "kots-notify-twilio")
+  .settings(libraryDependencies += httpClient)
+  .dependsOn(core.jvm % "compile->compile;test->test")
+
+lazy val slack = project
+  .in(file("modules/slack"))
+  .settings(commonSettings)
+  .settings(name := "kots-notify-slack")
+  .settings(libraryDependencies += httpClient)
+  .dependsOn(core.jvm % "compile->compile;test->test")
+
+lazy val telegram = project
+  .in(file("modules/telegram"))
+  .settings(commonSettings)
+  .settings(name := "kots-notify-telegram")
+  .settings(libraryDependencies += httpClient)
+  .dependsOn(core.jvm % "compile->compile;test->test")
