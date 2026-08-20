@@ -1,6 +1,7 @@
 package kots.notify.smtp
 
 import cats.effect.IO
+import cats.syntax.all._
 import kots.notify.{DeliveryOutcome, RenderedMessage}
 import munit.CatsEffectSuite
 
@@ -15,8 +16,11 @@ class SmtpTlsSpec extends CatsEffectSuite {
     for {
       certificate <- TestCertificate.resource
       tls = List("--smtp-tls-cert", "/etc/mail/cert.pem", "--smtp-tls-key", "/etc/mail/key.pem")
-      upgraded <- MailServer.resource(tls :+ "--smtp-require-starttls", Some(certificate.dir))
-      encrypted <- MailServer.resource(tls :+ "--smtp-require-tls", Some(certificate.dir))
+      both <- (
+        MailServer.resource(tls :+ "--smtp-require-starttls", Some(certificate.dir)),
+        MailServer.resource(tls :+ "--smtp-require-tls", Some(certificate.dir)),
+      ).parTupled
+      (upgraded, encrypted) = both
     } yield (certificate, upgraded, encrypted),
   )
 
