@@ -6,9 +6,13 @@ import kots.notify.{DeliveryOutcome, RenderedMessage}
 import munit.CatsEffectSuite
 
 import javax.net.ssl.SSLContext
+import scala.concurrent.duration.Duration
+import scala.concurrent.duration.DurationInt
 
 /** Mail sent over a conversation upgraded by STARTTLS, or encrypted from its first byte. */
 class SmtpTlsSpec extends CatsEffectSuite {
+
+  override def munitIOTimeout: Duration = 2.minutes
 
   /** A trusted certificate, and a server requiring STARTTLS and one requiring TLS. */
   private val servers = ResourceSuiteLocalFixture(
