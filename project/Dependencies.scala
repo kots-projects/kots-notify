@@ -13,6 +13,12 @@ object Dependencies {
 
   val httpClient = "io.github.kots-projects.http" %% "kots-http-client-core" % "0.1.2"
 
+  val pluginVersion = "0.1.0"
+
+  /** The plugin SPI, built for whichever platform the project targets. */
+  val pluginCore = Def.setting("io.github.kots-projects.plugin" %%% "kots-plugin-core" % pluginVersion)
+  val pluginTestkit = "io.github.kots-projects.plugin" %% "kots-plugin-testkit" % pluginVersion % Test
+
   val common = Seq(catsCore, catsEffect, munitCatsEffect, catsEffectTestkit)
 
   /** The java.time api for a platform that has none of its own. */
