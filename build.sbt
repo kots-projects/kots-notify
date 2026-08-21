@@ -23,13 +23,13 @@ lazy val root = (project in file("."))
 
 lazy val core = crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Full).in(file("modules/core"))
   .settings(commonSettings)
-  .settings(name := "kots-notify-core", libraryDependencies --= common, libraryDependencies ++= crossCommon.value)
+  .settings(name := "kots-notify-core", libraryDependencies --= common, libraryDependencies ++= crossCommon.value :+ pluginCore.value)
   .jsSettings(libraryDependencies += javaTime.value, coverageEnabled := scalaVersion.value.startsWith("2."))
 
 lazy val mem = project
   .in(file("modules/mem"))
   .settings(commonSettings)
-  .settings(name := "kots-notify-mem")
+  .settings(name := "kots-notify-mem", libraryDependencies += pluginTestkit)
   .dependsOn(core.jvm % "compile->compile;test->test")
 
 lazy val smtp = project
