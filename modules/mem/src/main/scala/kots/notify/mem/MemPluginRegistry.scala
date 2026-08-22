@@ -3,7 +3,7 @@ package kots.notify.mem
 import cats.Monad
 import cats.effect.kernel.Ref
 import cats.syntax.all._
-import kots.notify.{LoadedPlugin, PluginDescriptor, PluginRegistry}
+import kots.plugin.{LoadedPlugin, PluginDescriptor, PluginRegistry}
 
 /** The plugins this process has loaded, held for as long as the process runs. */
 final class MemPluginRegistry[F[_]: Monad](state: Ref[F, List[LoadedPlugin[F]]]) extends PluginRegistry[F] {
