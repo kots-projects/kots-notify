@@ -1,7 +1,7 @@
 package kots.notify.slack
 
 import cats.effect.IO
-import kots.http.Address
+import kots.http.{Address, Client, FakeClient}
 import kots.http.testkit.{Answer, StubServer}
 import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
 import munit.CatsEffectSuite
@@ -13,12 +13,16 @@ class SlackImPluginSpec extends CatsEffectSuite {
 
   private val stub = ResourceFunFixture(StubServer.resource)
 
+  private val client = ResourceSuiteLocalFixture("client", Client.resource(Duration.ofSeconds(10)))
+
+  override def munitFixtures = List(client)
+
   private val message = RenderedMessage("Booking cancelled", "Check-up \"annual\" with Dr A on 2026-10-02T09:00Z is cancelled.")
 
   private val recipient = Recipient.slack("#bookings").fold(fail(_), identity)
 
   private def plugin(token: String, base: String, timeout: Duration = Duration.ofSeconds(10)) =
-    new SlackImPlugin(SlackConfig(token, Address.of(base).fold(fail(_), identity), timeout))
+    new SlackImPlugin(SlackConfig(token, Address.of(base).fold(fail(_), identity), timeout), client())
 
   stub.test("slack posts the message to chat.postMessage with a bearer token") { server =>
     (server.next(Answer.of(200, """{"ok":true}""")) *> plugin("xoxb-1", server.baseUri).send(recipient, message)).product(server.take).map {
@@ -56,5 +60,19 @@ class SlackImPluginSpec extends CatsEffectSuite {
 
   test("the payload names the channel, the text and the unfurled links flag") {
     assertEquals(SlackImPlugin.payload("#bookings", "one\ntwo"), """{"channel":"#bookings","text":"one\ntwo","unfurl_links":false}""")
+  }
+
+  test("every message is sent through the client the plugin is given") {
+    for {
+      fake <- FakeClient.create
+      shared = new SlackImPlugin(SlackConfig("t", Address.of("http://127.0.0.1:1").fold(fail(_), identity), Duration.ofSeconds(1)), fake)
+      _ <- fake.next(kots.http.Reply.of(200, """{"ok":true}"""))
+      _ <- fake.next(kots.http.Reply.of(200, """{"ok":true}"""))
+      outcomes <- shared.send(recipient, message).product(shared.send(recipient, message))
+      sent <- fake.requests
+    } yield {
+      assertEquals(outcomes, (DeliveryOutcome.Delivered, DeliveryOutcome.Delivered))
+      assertEquals(sent.map(_.address.uri.getPath), List("/api/chat.postMessage", "/api/chat.postMessage"))
+    }
   }
 }

@@ -1,7 +1,7 @@
 package kots.notify.telegram
 
 import cats.effect.IO
-import kots.http.Address
+import kots.http.{Address, Client, FakeClient}
 import kots.http.testkit.{Answer, StubServer}
 import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
 import munit.CatsEffectSuite
@@ -13,12 +13,16 @@ class TelegramImPluginSpec extends CatsEffectSuite {
 
   private val stub = ResourceFunFixture(StubServer.resource)
 
+  private val client = ResourceSuiteLocalFixture("client", Client.resource(Duration.ofSeconds(10)))
+
+  override def munitFixtures = List(client)
+
   private val message = RenderedMessage("Booking cancelled", "Check-up with Dr A on 2026-10-02T09:00Z is cancelled.")
 
   private val recipient = Recipient.telegram("123456").fold(fail(_), identity)
 
   private def plugin(token: String, base: String, timeout: Duration = Duration.ofSeconds(10)) =
-    new TelegramImPlugin(TelegramConfig(token, Address.of(base).fold(fail(_), identity), timeout))
+    new TelegramImPlugin(TelegramConfig(token, Address.of(base).fold(fail(_), identity), timeout), client())
 
   stub.test("telegram posts the message to the bot's sendMessage endpoint, the token's colon kept") { server =>
     (server.next(Answer.of(200, """{"ok":true}""")) *> plugin("123:bot-1", server.baseUri).send(recipient, message)).product(server.take).map {
@@ -50,5 +54,19 @@ class TelegramImPluginSpec extends CatsEffectSuite {
 
   test("the payload names the chat and the text") {
     assertEquals(TelegramImPlugin.payload("123456", "one\ntwo"), """{"chat_id":"123456","text":"one\ntwo"}""")
+  }
+
+  test("every message is sent through the client the plugin is given") {
+    for {
+      fake <- FakeClient.create
+      shared = new TelegramImPlugin(TelegramConfig("t", Address.of("http://127.0.0.1:1").fold(fail(_), identity), Duration.ofSeconds(1)), fake)
+      _ <- fake.next(kots.http.Reply.of(200, """{"ok":true}"""))
+      _ <- fake.next(kots.http.Reply.of(200, """{"ok":true}"""))
+      outcomes <- shared.send(recipient, message).product(shared.send(recipient, message))
+      sent <- fake.requests
+    } yield {
+      assertEquals(outcomes, (DeliveryOutcome.Delivered, DeliveryOutcome.Delivered))
+      assertEquals(sent.map(_.address.uri.getPath), List("/bott/sendMessage", "/bott/sendMessage"))
+    }
   }
 }
