@@ -9,13 +9,13 @@ import java.time.Duration
 /** The Slack workspace a message is posted to, and the bot that posts it. */
 final case class SlackConfig(token: String, base: Address, timeout: Duration)
 
-/** A message posted to a Slack channel through the web API. */
-final class SlackImPlugin(config: SlackConfig) extends NotificationPlugin[IO] {
+/** A message posted to a Slack channel by the caller's client. */
+final class SlackImPlugin(config: SlackConfig, client: Client) extends NotificationPlugin[IO] {
 
   def channel: Channel = Channel.Slack
 
   def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
-    Client
+    client
       .send(
         Request(
           config.base.path("api", "chat.postMessage"),
@@ -24,7 +24,6 @@ final class SlackImPlugin(config: SlackConfig) extends NotificationPlugin[IO] {
           Body.Text("application/json", SlackImPlugin.payload(recipient.address, message.body)),
           config.timeout,
         ),
-        config.timeout,
       )
       .flatMap(reply => IO.fromEither(reply.expect(200)))
       .attempt

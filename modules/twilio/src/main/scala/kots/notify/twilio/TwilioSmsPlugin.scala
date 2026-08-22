@@ -11,14 +11,14 @@ import java.util.Base64
 /** The Twilio account a message is sent from, and where its API is reached. */
 final case class TwilioConfig(accountSid: String, authToken: String, fromNumber: String, base: Address, timeout: Duration)
 
-/** SMS over the Twilio messages API. */
-final class TwilioSmsPlugin(config: TwilioConfig) extends NotificationPlugin[IO] {
+/** SMS over the Twilio messages API, by the caller's client. */
+final class TwilioSmsPlugin(config: TwilioConfig, client: Client) extends NotificationPlugin[IO] {
 
   def channel: Channel = Channel.Sms
 
   def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
-    Client
-      .send(request(recipient, message), config.timeout)
+    client
+      .send(request(recipient, message))
       .flatMap(reply => IO.fromEither(reply.expect(201)))
       .attempt
       .map {
