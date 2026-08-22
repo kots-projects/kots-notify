@@ -71,7 +71,7 @@ object MailServer {
     (
       Resource.make(IO.blocking {
         val ports = List("-p", s"127.0.0.1::$Smtp", "-p", s"127.0.0.1::$Api")
-        val id = output("docker" :: "create" :: ports ::: Image :: flags)
+        val id = output("docker" :: "create" :: "--log-driver" :: "json-file" :: ports ::: Image :: flags)
         mount.foreach(dir => output(List("docker", "cp", s"$dir/.", s"$id:/etc/mail")))
         output(List("docker", "start", id))
         id
