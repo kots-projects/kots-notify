@@ -1,8 +1,10 @@
 package kots.notify.slack
 
 import cats.effect.IO
-import kots.http.{Address, Body, Client, Header, Method, Request, Unexpected}
-import kots.notify.{Channel, DeliveryOutcome, Json, NotificationPlugin, Recipient, RenderedMessage}
+import io.circe.Json
+import kots.http.{Address, Client, Header, Method, Request, Unexpected}
+import kots.http.json.JsonBody
+import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, RenderedMessage}
 
 import java.time.Duration
 
@@ -21,7 +23,7 @@ final class SlackImPlugin(config: SlackConfig, client: Client) extends Notificat
           config.base.path("api", "chat.postMessage"),
           Method.Post,
           List(Header("Accept", "application/json"), Header("Authorization", s"Bearer ${config.token}")),
-          Body.Text("application/json", SlackImPlugin.payload(recipient.address, message.body)),
+          JsonBody(SlackImPlugin.payload(recipient.address, message.body)),
           config.timeout,
         ),
       )
@@ -37,6 +39,7 @@ final class SlackImPlugin(config: SlackConfig, client: Client) extends Notificat
 
 object SlackImPlugin {
 
-  def payload(channel: String, text: String): String =
-    s"""{"channel":"${Json.identifier(channel)}","text":"${Json.text(text)}","unfurl_links":false}"""
+  /** The body chat.postMessage reads: the channel, the text, links not unfurled. */
+  def payload(channel: String, text: String): Json =
+    Json.obj("channel" -> Json.fromString(channel), "text" -> Json.fromString(text), "unfurl_links" -> Json.False)
 }
