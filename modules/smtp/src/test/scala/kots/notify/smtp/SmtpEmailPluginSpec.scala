@@ -141,6 +141,21 @@ class SmtpEmailPluginSpec extends CatsEffectSuite {
     }
   }
 
+
+  test("a refused or failed conversation leaves no socket open") {
+    val refusing = new SmtpEmailPlugin(TestConfig.of(server().host, server().port))
+    val nobody = Recipient.email("nobody@example.test").fold(sys.error, identity)
+    val unreachable = IO.blocking {
+      val closed = new ServerSocket(0)
+      try closed.getLocalPort
+      finally closed.close()
+    }.flatMap(free => new SmtpEmailPlugin(TestConfig.of("127.0.0.1", free).copy(timeout = Duration.ofMillis(500))).send(ada, message))
+    (TestConfig.leftOpen(refusing.send(nobody, message), 50), TestConfig.leftOpen(unreachable, 50)).tupled.map { case ((refused, kept), (failed, held)) =>
+      assert((refused ++ failed).forall(_.isInstanceOf[DeliveryOutcome.Refused]), (refused ++ failed).toString)
+      assert(kept < 25, s"$kept descriptors stayed open after 50 refusals")
+      assert(held < 25, s"$held descriptors stayed open after 50 failed connections")
+    }
+  }
   test("the plugin serves the email channel") {
     assertEquals(plugin.channel, Channel.Email)
   }
