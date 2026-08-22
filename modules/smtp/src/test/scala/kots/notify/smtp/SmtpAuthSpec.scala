@@ -57,4 +57,11 @@ class SmtpAuthSpec extends CatsEffectSuite {
         }
     }
   }
+
+  test("a refused login leaves no socket open") {
+    TestConfig.leftOpen(send(Some(SmtpCredentials("ada", "wrong"))), 30).map { case (outcomes, kept) =>
+      assert(outcomes.forall(_.isInstanceOf[DeliveryOutcome.Refused]), outcomes.toString)
+      assert(kept < 15, s"$kept descriptors stayed open after 30 refused logins")
+    }
+  }
 }

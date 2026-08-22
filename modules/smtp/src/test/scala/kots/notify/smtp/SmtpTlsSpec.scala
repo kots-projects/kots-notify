@@ -77,4 +77,15 @@ class SmtpTlsSpec extends CatsEffectSuite {
       }
     }
   }
+
+  test("a refused upgrade or a refusal in the clear leaves no socket open") {
+    val untrusted = new SmtpEmailPlugin(TestConfig.of(upgraded.host, upgraded.port).copy(security = SmtpSecurity.StartTls(SSLContext.getDefault)))
+    val clear = new SmtpEmailPlugin(TestConfig.of(upgraded.host, upgraded.port))
+    (TestConfig.leftOpen(untrusted.send(TestConfig.ada, message), 30), TestConfig.leftOpen(clear.send(TestConfig.ada, message), 30)).tupled.map {
+      case ((refused, kept), (plain, held)) =>
+        assert((refused ++ plain).forall(_.isInstanceOf[DeliveryOutcome.Refused]), (refused ++ plain).toString)
+        assert(kept < 15, s"$kept descriptors stayed open after 30 untrusted upgrades")
+        assert(held < 15, s"$held descriptors stayed open after 30 refusals in the clear")
+    }
+  }
 }

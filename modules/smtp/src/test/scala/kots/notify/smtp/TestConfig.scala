@@ -1,7 +1,10 @@
 package kots.notify.smtp
 
-import kots.notify.Recipient
+import cats.effect.IO
+import cats.syntax.all._
+import kots.notify.{DeliveryOutcome, Recipient}
 
+import java.lang.management.ManagementFactory
 import java.time.Duration
 
 /** The configuration every suite starts from, varied by `copy`. */
@@ -11,4 +14,10 @@ object TestConfig {
     SmtpConfig(host, port, "desk@example.test", Duration.ofSeconds(10), "client.example.test", "appointment.ics", None, SmtpSecurity.Plain)
 
   val ada: Recipient = Recipient.email("ada@example.test").fold(sys.error, identity)
+
+  /** The outcomes of `times` sends and how many descriptors they left open. */
+  def leftOpen(send: IO[DeliveryOutcome], times: Int): IO[(List[DeliveryOutcome], Long)] = {
+    val descriptors = IO(ManagementFactory.getOperatingSystemMXBean.asInstanceOf[com.sun.management.UnixOperatingSystemMXBean].getOpenFileDescriptorCount)
+    (descriptors, send.replicateA(times), descriptors).mapN((before, outcomes, after) => (outcomes, after - before))
+  }
 }
