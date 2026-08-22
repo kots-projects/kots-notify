@@ -20,4 +20,7 @@ package object notify {
 
   type PluginName = kots.plugin.PluginName
   val PluginName: kots.plugin.PluginName.type = kots.plugin.PluginName
+
+  /** Where the notification plugins are looked up by the channel they serve. */
+  type NotificationPlugins[F[_]] = kots.plugin.Plugins[Channel, NotificationPlugin[F]]
 }
