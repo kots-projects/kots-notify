@@ -50,12 +50,12 @@ lazy val slack = project
   .in(file("modules/slack"))
   .settings(commonSettings)
   .settings(name := "kots-notify-slack")
-  .settings(libraryDependencies ++= Seq(httpClient, httpClientTestkit))
+  .settings(libraryDependencies ++= Seq(httpClient, httpClientJson, httpClientTestkit))
   .dependsOn(core.jvm % "compile->compile;test->test")
 
 lazy val telegram = project
   .in(file("modules/telegram"))
   .settings(commonSettings)
   .settings(name := "kots-notify-telegram")
-  .settings(libraryDependencies ++= Seq(httpClient, httpClientTestkit))
+  .settings(libraryDependencies ++= Seq(httpClient, httpClientJson, httpClientTestkit))
   .dependsOn(core.jvm % "compile->compile;test->test")
