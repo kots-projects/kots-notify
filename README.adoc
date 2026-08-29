@@ -1,5 +1,46 @@
 = kots-notify
 
-Notification dispatcher: a plugin SPI with channel adapters for email, Slack, Telegram, SMS and in-memory delivery, on Cats Effect.
+Notification dispatcher: a plugin SPI with channel adapters for email, Slack, Telegram, SMS, WhatsApp and in-memory delivery, message templates per locale, and delivery tracking, on Cats Effect.
+
+== Modules
+
+[cols="1,3"]
+|===
+| core | `Channel` (open: an adapter module defines its own), `Recipient`, `Notifier`, `ReminderSweep`, templates, delivery states and the delivery log port
+| mem | in-memory plugin registry and delivery log
+| data | delivery log on PostgreSQL through kots-data; `DeliveryTable.schema` creates the table
+| smtp, twilio, slack, telegram | adapters
+| whatsapp | template messages over the WhatsApp Cloud API, and its webhook
+|===
+
+== Templates
+
+`MessageTemplates.of(catalogue)(tag)` reads texts from a kots-i18n `Catalogue`. A template key `invite` has the catalogue keys that the channel's form needs:
+
+* mail: `invite.subject` and `invite.body`
+* short text (SMS, Slack, Telegram): `invite.short`
+* approved template (WhatsApp): `invite.approved`; its placeholders become the ordered parameters of the provider template, named `invite`, in the language of the locale tag
+
+`render(channel, TemplateCall(key, locale, arguments))` refuses a missing key, an unsupported locale and a placeholder without a value; it never gives an empty message. `Notifier.templated` and `TrackingNotifier.templated` word each notification this way.
+
+== Delivery tracking
+
+A state is `sent`, `bounced`, `delivered` or `opened`; a state replaces another only when it ranks higher (`sent` 0, `bounced` and `delivered` 1, `opened` 2), so a late `sent` never overwrites `delivered` and a repeated callback changes nothing. `TrackingNotifier` sends a message once per `MessageId` and logs it as sent with the provider's id; `DeliveryLog.report` applies a provider callback. Callback handlers verify the signature before reading the body and answer a `CallbackOutcome`: `Forged` (answer 401), `Malformed` (400), `Recorded` (200, or an error status when `retry` holds so the provider repeats the callback).
+
+[cols="1,3"]
+|===
+| Channel | What it can report
+| Email (SMTP) | accepted by the relay or refused at the conversation; no callbacks; later bounces arrive as mail to the sender and are not read
+| SMS (Twilio) | sent, delivered, bounced (undelivered, failed) from signed status callbacks; no opened
+| WhatsApp | sent, delivered, opened (read), bounced (failed) from signed status webhooks
+| Telegram | accepted only; the bot API has no receipts; a blocked bot is refused at send
+| Slack | accepted only
+|===
+
+Signatures: Twilio `X-Twilio-Signature` (HMAC-SHA1 of the url and sorted fields, base64) and WhatsApp `X-Hub-Signature-256` (HMAC-SHA256 of the raw body with the app secret). Neither carries a timestamp, so no freshness window applies; replays are harmless because the log is idempotent.
+
+== WhatsApp contract
+
+`WhatsAppPlugin` sends `POST {base}/{version}/{phone-number-id}/messages` with `Authorization: Bearer` and a JSON body of `messaging_product`, `to` (E.164), `type: template`, `template.name`, `template.language.code` and body `components` with text parameters. Header and button components are not supported.
 
 License: LGPL-3.0-or-later
