@@ -16,6 +16,14 @@ object Dependencies {
   val httpClientTestkit = "io.github.kots-projects.http" %% "kots-http-client-testkit" % httpClientVersion % Test
   val httpClientJson = "io.github.kots-projects.http" %% "kots-http-client-json" % httpClientVersion
 
+  val i18nVersion = "0.2.0"
+  val i18n = Def.setting("io.github.kots-projects.i18n" %%% "kots-i18n-core" % i18nVersion)
+
+  val dataVersion = "0.1.0"
+  val dataCore = "io.github.kots-projects.data" %% "kots-data-core" % dataVersion
+  val dataNet = "io.github.kots-projects.data" %% "kots-data-net" % dataVersion % Test
+  val dataPg = "io.github.kots-projects.data" %% "kots-data-pg" % dataVersion % Test
+
   val pluginVersion = "0.1.0"
 
   /** The plugin SPI, built for whichever platform the project targets. */

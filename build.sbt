@@ -19,17 +19,24 @@ lazy val commonSettings = Seq(
 lazy val root = (project in file("."))
   .settings(commonSettings)
   .settings(name := "kots-notify", publish / skip := true)
-  .aggregate(core.jvm, core.js, mem, smtp, twilio, slack, telegram)
+  .aggregate(core.jvm, core.js, mem, data, smtp, twilio, slack, telegram, whatsapp)
 
 lazy val core = crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Full).in(file("modules/core"))
   .settings(commonSettings)
-  .settings(name := "kots-notify-core", libraryDependencies --= common, libraryDependencies ++= crossCommon.value :+ pluginCore.value)
+  .settings(name := "kots-notify-core", libraryDependencies --= common, libraryDependencies ++= crossCommon.value ++ Seq(pluginCore.value, i18n.value))
   .jsSettings(libraryDependencies += javaTime.value, coverageEnabled := scalaVersion.value.startsWith("2."))
 
 lazy val mem = project
   .in(file("modules/mem"))
   .settings(commonSettings)
   .settings(name := "kots-notify-mem", libraryDependencies += pluginTestkit)
+  .dependsOn(core.jvm % "compile->compile;test->test")
+
+lazy val data = project
+  .in(file("modules/data"))
+  .settings(commonSettings)
+  .settings(name := "kots-notify-data")
+  .settings(libraryDependencies ++= Seq(dataCore, dataNet, dataPg))
   .dependsOn(core.jvm % "compile->compile;test->test")
 
 lazy val smtp = project
@@ -43,8 +50,8 @@ lazy val twilio = project
   .in(file("modules/twilio"))
   .settings(commonSettings)
   .settings(name := "kots-notify-twilio")
-  .settings(libraryDependencies ++= Seq(httpClient, httpClientTestkit))
-  .dependsOn(core.jvm % "compile->compile;test->test")
+  .settings(libraryDependencies ++= Seq(httpClient, httpClientJson, httpClientTestkit))
+  .dependsOn(core.jvm % "compile->compile;test->test", mem % "test->compile")
 
 lazy val slack = project
   .in(file("modules/slack"))
@@ -59,3 +66,9 @@ lazy val telegram = project
   .settings(name := "kots-notify-telegram")
   .settings(libraryDependencies ++= Seq(httpClient, httpClientJson, httpClientTestkit))
   .dependsOn(core.jvm % "compile->compile;test->test")
+lazy val whatsapp = project
+  .in(file("modules/whatsapp"))
+  .settings(commonSettings)
+  .settings(name := "kots-notify-whatsapp")
+  .settings(libraryDependencies ++= Seq(httpClient, httpClientJson, httpClientTestkit))
+  .dependsOn(core.jvm % "compile->compile;test->test", mem % "test->compile")
