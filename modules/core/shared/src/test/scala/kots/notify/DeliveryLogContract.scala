@@ -145,6 +145,21 @@ abstract class DeliveryLogContract extends CatsEffectSuite {
     } yield assertEquals(read.map(_.state), Some(DeliveryState.Opened))
   }
 
+  test("times finer than the store holds are accepted in a record and in a callback") {
+    val (id, p) = (unique("m"), unique("p"))
+    val fine = Instant.parse("2027-03-01T10:00:00.123456789Z")
+    for {
+      l <- log
+      _ <- l.sent(record(id, Some(p), sentAt = fine))
+      applied <- l.report(Channel.Sms, event(p, DeliveryState.Delivered, Some(fine.plusNanos(7))), fine.plusNanos(9))
+      read <- l.message(mid(id))
+    } yield {
+      assert(applied.isInstanceOf[Reported.Applied], applied.toString)
+      assertEquals(read.map(_.state), Some(DeliveryState.Delivered))
+      assert(read.exists(r => java.time.Duration.between(r.updatedAt, fine).abs.toNanos < 1000L), read.toString)
+    }
+  }
+
   test("a channel no module knows is stored and read back by name") {
     val to = unique("x")
     val carrier = Channel.named("Carrier").fold(sys.error, identity)
