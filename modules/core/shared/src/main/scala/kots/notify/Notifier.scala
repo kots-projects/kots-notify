@@ -11,6 +11,8 @@ object NotificationRefusal {
   final case class NoPluginFor(channel: Channel) extends NotificationRefusal
 
   final case class Undelivered(channel: Channel, reason: String) extends NotificationRefusal
+
+  final case class Unrenderable(channel: Channel, reason: String) extends NotificationRefusal
 }
 
 /** Where a party is told something, as the booking lifecycle sees it. */
@@ -34,7 +36,24 @@ final class Notifier[F[_]: Monad, N](plugins: NotificationPlugins[F], render: N 
     }
 }
 
+/** Words each notification from a catalogue template for the recipient's channel, then hands it over. */
+final class TemplatedNotifier[F[_]: Monad, N, L](plugins: NotificationPlugins[F], templates: MessageTemplates[L], describe: N => TemplateCall[L])
+    extends NotificationPort[F, N] {
+
+  private val delivery = new Notifier[F, RenderedMessage](plugins, identity)
+
+  def notify(recipient: Recipient, notification: N): F[Either[NotificationRefusal, DeliveryOutcome]] =
+    templates.render(recipient.channel, describe(notification)) match {
+      case Left(refusal)  => Monad[F].pure(Left(NotificationRefusal.Unrenderable(recipient.channel, refusal.reason)))
+      case Right(message) => delivery.notify(recipient, message)
+    }
+}
+
 object Notifier {
+
+  /** A notifier worded from templates by key and locale; a missing text is a refusal. */
+  def templated[F[_]: Monad, N, L](plugins: NotificationPlugins[F], templates: MessageTemplates[L])(describe: N => TemplateCall[L]): NotificationPort[F, N] =
+    new TemplatedNotifier[F, N, L](plugins, templates, describe)
   def of[F[_]: Monad, N](plugins: NotificationPlugins[F], render: N => RenderedMessage): NotificationPort[F, N] =
     new Notifier[F, N](plugins, render)
 }
