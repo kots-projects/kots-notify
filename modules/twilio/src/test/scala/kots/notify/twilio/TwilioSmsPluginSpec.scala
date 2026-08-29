@@ -50,6 +50,11 @@ class TwilioSmsPluginSpec extends CatsEffectSuite {
       .map(query => assertEquals(query.path, "/2010-04-01/Accounts/..%2FAC1/Messages.json"))
   }
 
+  stub.test("the message sid of the reply names the accepted message for callbacks") { server =>
+    (server.next(Answer.of(201, """{"sid":"SM42","status":"queued"}""")) *> plugin(server.baseUri).submit(recipient, message))
+      .map(submission => assertEquals(submission, kots.notify.Submission.Accepted(kots.notify.ProviderMessageId.parse("SM42").toOption)))
+  }
+
   test("the plugin serves the sms channel") {
     assertEquals(plugin("http://127.0.0.1:1", Duration.ofSeconds(1)).channel, Channel.Sms)
   }

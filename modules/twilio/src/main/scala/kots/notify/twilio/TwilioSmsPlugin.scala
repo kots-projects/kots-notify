@@ -1,8 +1,9 @@
 package kots.notify.twilio
 
 import cats.effect.IO
+import io.circe.parser
 import kots.http.{Address, Body, Client, Header, Method, Request, Unexpected}
-import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, RenderedMessage}
+import kots.notify.{Channel, DeliveryOutcome, ProviderMessageId, Recipient, RenderedMessage, Submission, TrackedPlugin}
 
 import java.nio.charset.StandardCharsets
 import java.time.Duration
@@ -11,21 +12,24 @@ import java.util.Base64
 /** The Twilio account a message is sent from, and where its API is reached. */
 final case class TwilioConfig(accountSid: String, authToken: String, fromNumber: String, base: Address, timeout: Duration)
 
-/** SMS over the Twilio messages API, by the caller's client. */
-final class TwilioSmsPlugin(config: TwilioConfig, client: Client) extends NotificationPlugin[IO] {
+/** SMS over the Twilio messages API, by the caller's client; the message sid names it for callbacks. */
+final class TwilioSmsPlugin(config: TwilioConfig, client: Client) extends TrackedPlugin[IO] {
 
   def channel: Channel = Channel.Sms
 
   def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
+    submit(recipient, message).map(Submission.outcome)
+
+  def submit(recipient: Recipient, message: RenderedMessage): IO[Submission] =
     client
       .send(request(recipient, message))
       .flatMap(reply => IO.fromEither(reply.expect(201)))
       .attempt
       .map {
-        case Right(_)                         => DeliveryOutcome.Delivered
-        case Left(Unexpected(reply))          => DeliveryOutcome.Refused(s"twilio answered ${reply.status}")
-        case Left(error: java.io.IOException) => DeliveryOutcome.Refused(s"twilio transport failed: ${error.getMessage}")
-        case Left(error)                      => DeliveryOutcome.Refused(s"twilio failed: ${error.getMessage}")
+        case Right(reply)                     => Submission.Accepted(TwilioSmsPlugin.sid(reply.body))
+        case Left(Unexpected(reply))          => Submission.Rejected(s"twilio answered ${reply.status}")
+        case Left(error: java.io.IOException) => Submission.Rejected(s"twilio transport failed: ${error.getMessage}")
+        case Left(error)                      => Submission.Rejected(s"twilio failed: ${error.getMessage}")
       }
 
   private def request(recipient: Recipient, message: RenderedMessage): Request =
@@ -41,4 +45,10 @@ final class TwilioSmsPlugin(config: TwilioConfig, client: Client) extends Notifi
     val raw = s"${config.accountSid}:${config.authToken}"
     s"Basic ${Base64.getEncoder.encodeToString(raw.getBytes(StandardCharsets.UTF_8))}"
   }
+}
+
+object TwilioSmsPlugin {
+
+  private def sid(body: String): Option[ProviderMessageId] =
+    parser.parse(body).toOption.flatMap(_.hcursor.get[String]("sid").toOption).flatMap(ProviderMessageId.parse(_).toOption)
 }
