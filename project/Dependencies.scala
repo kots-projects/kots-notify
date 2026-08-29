@@ -24,6 +24,8 @@ object Dependencies {
   val dataNet = "io.github.kots-projects.data" %% "kots-data-net" % dataVersion % Test
   val dataPg = "io.github.kots-projects.data" %% "kots-data-pg" % dataVersion % Test
 
+  val jawnParser = "org.typelevel" %% "jawn-parser" % "1.7.0"
+
   val pluginVersion = "0.1.0"
 
   /** The plugin SPI, built for whichever platform the project targets. */
