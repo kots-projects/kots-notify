@@ -6,12 +6,17 @@ import cats.syntax.all._
 
 import java.time.Instant
 
+/** Where a message of a given id is told once, as the reminder sweep sees it. */
+trait TrackedNotificationPort[F[_], N] {
+  def notify(id: MessageId, recipient: Recipient, notification: N): F[Either[NotificationRefusal, DeliveryRecord]]
+}
+
 /** Sends each message once and logs it as sent, with the provider's name for it when it gives one. */
 final class TrackingNotifier[F[_]: Monad: Clock, N](
     plugins: NotificationPlugins[F],
     render: (Channel, N) => Either[String, RenderedMessage],
     log: DeliveryLog[F],
-) {
+) extends TrackedNotificationPort[F, N] {
 
   def notify(id: MessageId, recipient: Recipient, notification: N): F[Either[NotificationRefusal, DeliveryRecord]] =
     log.message(id).flatMap {
