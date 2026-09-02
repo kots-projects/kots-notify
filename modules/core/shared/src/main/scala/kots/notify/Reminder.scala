@@ -1,6 +1,6 @@
 package kots.notify
 
-import cats.Monad
+import cats.MonadThrow
 import cats.syntax.all._
 
 import java.time.Duration
@@ -33,29 +33,31 @@ object Reminder {
 }
 
 /** Sends the reminders a window owes, and answers how many it sent. */
-final class ReminderSweep[F[_]: Monad, A, N](
+final class ReminderSweep[F[_]: MonadThrow, A, N](
     due: ReminderDue[F, A],
     contacts: ReminderContacts[F, A],
+    identify: A => MessageId,
     render: (A, ReminderParty) => N,
-    notifier: NotificationPort[F, N],
+    notifier: TrackedNotificationPort[F, N],
 ) {
 
   def run(from: Instant, until: Instant): F[Int] =
-    due.due(from, until).flatMap(_.traverse(remind)).map(_.count(identity))
+    due.due(from, until).flatMap(_.traverse(a => remind(a).handleError(_ => false))).map(_.count(identity))
 
   private def remind(appointment: A): F[Boolean] =
     contacts.of(appointment).flatMap {
       case None => false.pure[F]
       case Some(party) =>
-        notifier.notify(party.recipient, render(appointment, party)).map(_.isRight)
+        notifier.notify(identify(appointment), party.recipient, render(appointment, party)).map(_.isRight)
     }
 }
 
 object ReminderSweep {
-  def of[F[_]: Monad, A, N](
+  def of[F[_]: MonadThrow, A, N](
       due: ReminderDue[F, A],
       contacts: ReminderContacts[F, A],
+      identify: A => MessageId,
       render: (A, ReminderParty) => N,
-      notifier: NotificationPort[F, N],
-  ): ReminderSweep[F, A, N] = new ReminderSweep[F, A, N](due, contacts, render, notifier)
+      notifier: TrackedNotificationPort[F, N],
+  ): ReminderSweep[F, A, N] = new ReminderSweep[F, A, N](due, contacts, identify, render, notifier)
 }
