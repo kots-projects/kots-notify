@@ -8,6 +8,15 @@ trait DeliveryLog[F[_]] {
   /** Keeps the record of a message just sent; a message already logged keeps its record. */
   def sent(record: DeliveryRecord): F[DeliveryRecord]
 
+  /** Reserves the message before its send; none when claimed, else the record already held. */
+  def claim(record: DeliveryRecord): F[Option[DeliveryRecord]]
+
+  /** Gives a claimed message the provider id its send answered with. */
+  def attach(id: MessageId, provider: ProviderMessageId): F[DeliveryRecord]
+
+  /** Drops the claim of a message whose send was refused. */
+  def release(id: MessageId): F[Unit]
+
   /** Moves the record named by the event to a higher state; a callback seen twice changes nothing. */
   def report(channel: Channel, event: DeliveryEvent, received: Instant): F[Reported]
 

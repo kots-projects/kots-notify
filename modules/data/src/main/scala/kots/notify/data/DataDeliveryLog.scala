@@ -19,6 +19,24 @@ final class DataDeliveryLog[F[_]](database: Database[F], table: DeliveryTable = 
         session.query(select(sql("message_id = ") |+| text(record.message.value)))(decoder).flatMap(_.headOption.liftTo[F](new IllegalStateException("the row just written is gone")))
     }
 
+  def claim(record: DeliveryRecord): F[Option[DeliveryRecord]] =
+    database.session.use { session =>
+      session.query(insert(record) |+| sql(s" RETURNING $Columns"))(decoder).flatMap {
+        case _ :: _ => F.pure(Option.empty[DeliveryRecord])
+        case Nil =>
+          session.query(select(sql("message_id = ") |+| text(record.message.value)))(decoder).flatMap(_.headOption.liftTo[F](new IllegalStateException("the claim is gone"))).map(Some(_))
+      }
+    }
+
+  def attach(id: MessageId, provider: ProviderMessageId): F[DeliveryRecord] =
+    database.session.use(
+      _.query(sql(s"UPDATE ${table.name} SET provider_id = ") |+| text(provider.value) |+| sql(" WHERE message_id = ") |+| text(id.value) |+| sql(s" RETURNING $Columns"))(decoder)
+        .flatMap(_.headOption.liftTo[F](new IllegalStateException(s"no claim for $id"))),
+    )
+
+  def release(id: MessageId): F[Unit] =
+    database.session.use(_.execute(sql(s"DELETE FROM ${table.name} WHERE message_id = ") |+| text(id.value)).void)
+
   def report(channel: Channel, event: DeliveryEvent, received: Instant): F[Reported] =
     database.session.use { session =>
       session.query(advance(channel, event, received))(decoder).flatMap {
