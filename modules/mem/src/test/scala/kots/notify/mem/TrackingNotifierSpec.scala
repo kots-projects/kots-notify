@@ -1,6 +1,7 @@
 package kots.notify.mem
 
 import cats.effect.IO
+import cats.syntax.all._
 import kots.notify._
 import munit.CatsEffectSuite
 
@@ -11,7 +12,7 @@ class TrackingNotifierSpec extends CatsEffectSuite {
 
   private final class Counting(val channel: Channel, answer: Submission) extends TrackedPlugin[IO] {
     val calls = new AtomicInteger(0)
-    def submit(recipient: Recipient, message: RenderedMessage): IO[Submission] = IO { calls.incrementAndGet(); answer }
+    def submit(recipient: Recipient, message: RenderedMessage): IO[Submission] = IO { calls.incrementAndGet(); answer }.flatTap(_ => IO.sleep(scala.concurrent.duration.DurationInt(30).millis))
     def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] = submit(recipient, message).map(Submission.outcome)
   }
 
@@ -50,6 +51,45 @@ class TrackingNotifierSpec extends CatsEffectSuite {
       } yield {
         assertEquals(again, first)
         assertEquals(plugin.calls.get, 1)
+      }
+    }
+  }
+
+  test("two concurrent calls with one id send once and both answer a record") {
+    val plugin = new Counting(Channel.Sms, Submission.Accepted(provider))
+    notifier(plugin).flatMap { case (n, _) =>
+      List.fill(5)(()).parTraverse(_ => n.notify(id("m1"), to, "hi")).map { answers =>
+        assertEquals(plugin.calls.get, 1)
+        assert(answers.forall(_.isRight), answers.toString)
+      }
+    }
+  }
+
+  test("the message is claimed in the log before the plugin is asked to send it") {
+    MemDeliveryLog.create[IO].flatMap { log =>
+      val seen = new java.util.concurrent.atomic.AtomicReference[Option[DeliveryRecord]](None)
+      val plugin = new TrackedPlugin[IO] {
+        val channel = Channel.Sms
+        def submit(recipient: Recipient, message: RenderedMessage): IO[Submission] =
+          log.message(id("m1")).map { held => seen.set(held); Submission.Accepted(provider) }
+        def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] = submit(recipient, message).map(Submission.outcome)
+      }
+      new TrackingNotifier[IO, String](NotificationPlugins.of(Seq(plugin)), render, log).notify(id("m1"), to, "hi").map { _ =>
+        assert(seen.get.isDefined)
+      }
+    }
+  }
+
+  test("a refused send frees the claim so the message can be sent again") {
+    val plugin = new Counting(Channel.Sms, Submission.Rejected("later"))
+    notifier(plugin).flatMap { case (n, log) =>
+      for {
+        _ <- n.notify(id("m1"), to, "hi")
+        held <- log.message(id("m1"))
+        _ <- n.notify(id("m1"), to, "hi")
+      } yield {
+        assertEquals(held, None)
+        assertEquals(plugin.calls.get, 2)
       }
     }
   }

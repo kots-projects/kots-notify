@@ -20,15 +20,23 @@ final class TrackingNotifier[F[_]: Monad: Clock, N](
         (plugins.of(recipient.channel), render(recipient.channel, notification)) match {
           case (None, _)            => Monad[F].pure(Left(NotificationRefusal.NoPluginFor(recipient.channel)))
           case (_, Left(reason))    => Monad[F].pure(Left(NotificationRefusal.Unrenderable(recipient.channel, reason)))
-          case (Some(plugin), Right(message)) =>
-            submission(plugin, recipient, message).flatMap {
-              case Submission.Rejected(reason) => Monad[F].pure(Left(NotificationRefusal.Undelivered(recipient.channel, reason)))
-              case Submission.Accepted(provider) =>
-                Clock[F].realTime.map(d => Instant.ofEpochMilli(d.toMillis)).flatMap { now =>
-                  log.sent(DeliveryRecord(id, recipient.channel, recipient.address, provider, DeliveryState.Sent, None, now, now)).map(Right(_))
-                }
-            }
+          case (Some(plugin), Right(message)) => claimAndSend(id, recipient, plugin, message)
         }
+    }
+
+  private def claimAndSend(id: MessageId, recipient: Recipient, plugin: NotificationPlugin[F], message: RenderedMessage): F[Either[NotificationRefusal, DeliveryRecord]] =
+    Clock[F].realTime.map(d => Instant.ofEpochMilli(d.toMillis)).flatMap { now =>
+      val claimed = DeliveryRecord(id, recipient.channel, recipient.address, None, DeliveryState.Sent, None, now, now)
+      log.claim(claimed).flatMap {
+        case Some(known) => Monad[F].pure(Right(known))
+        case None =>
+          submission(plugin, recipient, message).flatMap {
+            case Submission.Rejected(reason) =>
+              log.release(id).as(Left(NotificationRefusal.Undelivered(recipient.channel, reason)))
+            case Submission.Accepted(None)           => Monad[F].pure(Right(claimed))
+            case Submission.Accepted(Some(provider)) => log.attach(id, provider).map(Right(_))
+          }
+      }
     }
 
   private def submission(plugin: NotificationPlugin[F], recipient: Recipient, message: RenderedMessage): F[Submission] =

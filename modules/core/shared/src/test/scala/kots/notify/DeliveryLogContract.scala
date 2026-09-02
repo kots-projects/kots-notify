@@ -48,6 +48,60 @@ abstract class DeliveryLogContract extends CatsEffectSuite {
     } yield assertEquals(again, first)
   }
 
+  test("a claim is won once, then answers the record held") {
+    val id = unique("m")
+    val first = record(id, None)
+    for {
+      l <- log
+      won <- l.claim(first)
+      lost <- l.claim(record(id, None, to = "+1"))
+      read <- l.message(mid(id))
+    } yield {
+      assertEquals(won, None)
+      assertEquals(lost, Some(first))
+      assertEquals(read, Some(first))
+    }
+  }
+
+  test("a claim takes the provider id attached, which a callback then matches") {
+    val (id, p) = (unique("m"), unique("p"))
+    for {
+      l <- log
+      _ <- l.claim(record(id, None))
+      attached <- l.attach(mid(id), pid(p))
+      applied <- l.report(Channel.Sms, event(p, DeliveryState.Delivered), at)
+    } yield {
+      assertEquals(attached.provider, Some(pid(p)))
+      assert(applied.isInstanceOf[Reported.Applied], applied.toString)
+    }
+  }
+
+  test("a released claim leaves no record and can be claimed again") {
+    val id = unique("m")
+    for {
+      l <- log
+      _ <- l.claim(record(id, None))
+      _ <- l.release(mid(id))
+      gone <- l.message(mid(id))
+      again <- l.claim(record(id, None))
+    } yield {
+      assertEquals(gone, None)
+      assertEquals(again, None)
+    }
+  }
+
+  test("racing claims of one message are won once") {
+    val id = unique("m")
+    for {
+      l <- log
+      results <- List.fill(8)(()).parTraverse(_ => l.claim(record(id, None)))
+    } yield assertEquals(results.count(_.isEmpty), 1)
+  }
+
+  test("attaching to a message never claimed fails") {
+    log.flatMap(_.attach(mid(unique("none")), pid(unique("p"))).attempt).map(r => assert(r.isLeft, r.toString))
+  }
+
   test("a callback moves a message up and a later sent never overwrites delivered") {
     val (id, p) = (unique("m"), unique("p"))
     for {

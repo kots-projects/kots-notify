@@ -17,6 +17,26 @@ final class MemDeliveryLog[F[_]: Sync] private (state: Ref[F, Map[MessageId, Del
       }
     }
 
+  def claim(record: DeliveryRecord): F[Option[DeliveryRecord]] =
+    state.modify { records =>
+      records.get(record.message) match {
+        case Some(known) => (records, Some(known))
+        case None        => (records.updated(record.message, record), None)
+      }
+    }
+
+  def attach(id: MessageId, provider: ProviderMessageId): F[DeliveryRecord] =
+    state
+      .modify { records =>
+        records.get(id) match {
+          case Some(held) => val next = held.copy(provider = Some(provider)); (records.updated(id, next), Right(next))
+          case None       => (records, Left(new IllegalStateException(s"no claim for $id")))
+        }
+      }
+      .rethrow
+
+  def release(id: MessageId): F[Unit] = state.update(_ - id)
+
   def report(channel: Channel, event: DeliveryEvent, received: Instant): F[Reported] =
     state.modify { records =>
       records.values.find(r => r.channel == channel && r.provider.contains(event.provider)) match {
