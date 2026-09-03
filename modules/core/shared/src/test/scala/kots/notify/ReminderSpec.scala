@@ -90,6 +90,26 @@ class ReminderSpec extends FunSuite {
     assertEquals(sweepOf(List(Slot("a"), Slot("b")), known, notifier).run(from, until), Right(1))
   }
 
+  test("a report tells what was sent, what had no party, what was refused and what failed") {
+    val refusal = NotificationRefusal.NoPluginFor(Channel.Sms)
+    val boom = new RuntimeException("down")
+    val notifier = new TrackedNotificationPort[E, Said] {
+      def notify(id: MessageId, recipient: Recipient, notification: Said): E[Either[NotificationRefusal, DeliveryRecord]] =
+        recipient.address match {
+          case "bad@example.test" => Left(boom)
+          case "+447700900123"    => Right(Left(refusal))
+          case _                  => Right(Right(sent(id, recipient)))
+        }
+    }
+    val known = Map(
+      "a" -> party(Channel.Email, "bad@example.test"),
+      "b" -> party(Channel.Email, "ada@example.test"),
+      "c" -> party(Channel.Sms, "+447700900123"),
+    )
+    val slots = List(Slot("a"), Slot("b"), Slot("c"), Slot("d"))
+    assertEquals(sweepOf(slots, known, notifier).report(from, until), Right(SweepReport(sent = 1, unknown = 1, refused = List(refusal), failed = 1)))
+  }
+
   test("a reminder keeps its message id across sweeps so a re-run cannot send it twice") {
     val notifier = new RecordingNotifier(None)
     val sweep = sweepOf(List(Slot("a")), Map("a" -> party(Channel.Email, "ada@example.test")), notifier)
