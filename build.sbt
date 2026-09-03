@@ -29,7 +29,7 @@ lazy val core = crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Full).
 lazy val mem = project
   .in(file("modules/mem"))
   .settings(commonSettings)
-  .settings(name := "kots-notify-mem", libraryDependencies += pluginTestkit)
+  .settings(name := "kots-notify-mem")
   .dependsOn(core.jvm % "compile->compile;test->test")
 
 lazy val data = project

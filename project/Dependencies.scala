@@ -30,7 +30,6 @@ object Dependencies {
 
   /** The plugin SPI, built for whichever platform the project targets. */
   val pluginCore = Def.setting("io.github.kots-projects.plugin" %%% "kots-plugin-core" % pluginVersion)
-  val pluginTestkit = "io.github.kots-projects.plugin" %% "kots-plugin-testkit" % pluginVersion % Test
 
   val common = Seq(catsCore, catsEffect, munitCatsEffect, catsEffectTestkit)
 
