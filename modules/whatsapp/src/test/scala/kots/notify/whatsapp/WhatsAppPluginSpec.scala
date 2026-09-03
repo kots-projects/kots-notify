@@ -108,4 +108,9 @@ class WhatsAppPluginSpec extends CatsEffectSuite {
       }
     }
   }
+
+  test("a config shown as text carries no access token") {
+    val shown = WhatsAppConfig("EAA-secret-77", "1055", "v21.0", address("http://127.0.0.1:1"), Duration.ofSeconds(1)).toString
+    assert(!shown.contains("EAA-secret-77"), shown)
+  }
 }

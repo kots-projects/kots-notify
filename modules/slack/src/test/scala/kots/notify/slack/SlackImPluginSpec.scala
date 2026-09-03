@@ -95,4 +95,9 @@ class SlackImPluginSpec extends CatsEffectSuite {
       assertEquals(sent.map(_.address.uri.getPath), List("/api/chat.postMessage", "/api/chat.postMessage"))
     }
   }
+
+  test("a config shown as text carries no token") {
+    val shown = SlackConfig("xoxb-secret-77", Address.of("http://127.0.0.1:1").fold(fail(_), identity), Duration.ofSeconds(1)).toString
+    assert(!shown.contains("xoxb-secret-77"), shown)
+  }
 }

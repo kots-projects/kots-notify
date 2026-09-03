@@ -9,7 +9,9 @@ import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, Ren
 import java.time.Duration
 
 /** The Telegram bot that sends a message, and where its api is reached. */
-final case class TelegramConfig(botToken: String, base: Address, timeout: Duration)
+final case class TelegramConfig(botToken: String, base: Address, timeout: Duration) {
+  override def toString: String = s"TelegramConfig(***, $base, $timeout)"
+}
 
 /** A message a bot sends to a Telegram chat by the caller's client. */
 final class TelegramImPlugin(config: TelegramConfig, client: Client) extends NotificationPlugin[IO] {

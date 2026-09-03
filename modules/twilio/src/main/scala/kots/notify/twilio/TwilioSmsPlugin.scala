@@ -10,7 +10,9 @@ import java.time.Duration
 import java.util.Base64
 
 /** The Twilio account a message is sent from, and where its API is reached. */
-final case class TwilioConfig(accountSid: String, authToken: String, fromNumber: String, base: Address, timeout: Duration)
+final case class TwilioConfig(accountSid: String, authToken: String, fromNumber: String, base: Address, timeout: Duration) {
+  override def toString: String = s"TwilioConfig($accountSid, ***, $fromNumber, $base, $timeout)"
+}
 
 /** SMS over the Twilio messages API, by the caller's client; the message sid names it for callbacks. */
 final class TwilioSmsPlugin(config: TwilioConfig, client: Client) extends TrackedPlugin[IO] {
