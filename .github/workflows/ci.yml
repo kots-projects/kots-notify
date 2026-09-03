@@ -28,4 +28,6 @@ jobs:
       - name: publish the http client
         working-directory: kots-http-client
         run: sbt -batch +publishLocal
+      - name: pull the mail server image
+        run: docker pull axllent/mailpit:v1.33.1
       - run: sbt -batch +test
