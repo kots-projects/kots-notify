@@ -30,7 +30,7 @@ final class SlackImPlugin(config: SlackConfig, client: Client) extends Notificat
       .flatMap(reply => IO.fromEither(reply.expect(200)))
       .attempt
       .map {
-        case Right(_)                         => DeliveryOutcome.Delivered
+        case Right(reply)                     => SlackImPlugin.outcome(reply.body)
         case Left(Unexpected(reply))          => DeliveryOutcome.Refused(s"slack answered ${reply.status}")
         case Left(error: java.io.IOException) => DeliveryOutcome.Refused(s"slack transport failed: ${error.getMessage}")
         case Left(error)                      => DeliveryOutcome.Refused(s"slack failed: ${error.getMessage}")
@@ -38,6 +38,15 @@ final class SlackImPlugin(config: SlackConfig, client: Client) extends Notificat
 }
 
 object SlackImPlugin {
+
+  /** The outcome of a 200 answer: Slack reports refusal in the body. */
+  def outcome(body: String): DeliveryOutcome =
+    io.circe.parser.parse(body).toOption.map(_.hcursor) match {
+      case None => DeliveryOutcome.Refused("slack answered a body that is not json")
+      case Some(read) =>
+        if (read.get[Boolean]("ok").contains(true)) DeliveryOutcome.Delivered
+        else DeliveryOutcome.Refused(s"slack refused: ${read.get[String]("error").getOrElse("no reason given")}")
+    }
 
   /** The body chat.postMessage reads: the channel, the text, links not unfurled. */
   def payload(channel: String, text: String): Json =
