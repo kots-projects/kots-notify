@@ -57,4 +57,9 @@ class RecipientSpec extends FunSuite {
     assertEquals(Channel.Slack.name, "Slack")
     assertEquals(Channel.Telegram.name, "Telegram")
   }
+
+  test("a recipient cannot be built or copied past its parser") {
+    assert(compileErrors("Recipient(Channel.Email, \"x\")").nonEmpty)
+    assert(compileErrors("Recipient.email(\"ada@example.test\").toOption.get.copy(address = \"\")").nonEmpty)
+  }
 }
