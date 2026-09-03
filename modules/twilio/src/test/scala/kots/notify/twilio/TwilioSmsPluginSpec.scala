@@ -84,4 +84,9 @@ class TwilioSmsPluginSpec extends CatsEffectSuite {
       assertEquals(sent.map(_.address.uri.getPath), List("/2010-04-01/Accounts/AC1/Messages.json", "/2010-04-01/Accounts/AC1/Messages.json"))
     }
   }
+
+  test("a config shown as text carries no auth token") {
+    val shown = TwilioConfig("AC1", "auth-secret-77", "+441234000000", address("http://127.0.0.1:1"), Duration.ofSeconds(1)).toString
+    assert(!shown.contains("auth-secret-77"), shown)
+  }
 }

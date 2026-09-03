@@ -78,4 +78,16 @@ class TelegramImPluginSpec extends CatsEffectSuite {
       assertEquals(sent.map(_.address.uri.getPath), List("/bott/sendMessage", "/bott/sendMessage"))
     }
   }
+
+  test("a config shown as text carries no bot token") {
+    val shown = TelegramConfig("bot-secret-77", Address.of("http://127.0.0.1:1").fold(fail(_), identity), Duration.ofSeconds(1)).toString
+    assert(!shown.contains("bot-secret-77"), shown)
+  }
+
+  test("a refusal for an unreachable api carries no bot token") {
+    plugin("bot-secret-77", "http://127.0.0.1:1", Duration.ofMillis(500)).send(recipient, message).map {
+      case DeliveryOutcome.Refused(reason) => assert(!reason.contains("bot-secret-77"), reason)
+      case other                           => fail(other.toString)
+    }
+  }
 }

@@ -9,7 +9,9 @@ import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, Ren
 import java.time.Duration
 
 /** The Slack workspace a message is posted to, and the bot that posts it. */
-final case class SlackConfig(token: String, base: Address, timeout: Duration)
+final case class SlackConfig(token: String, base: Address, timeout: Duration) {
+  override def toString: String = s"SlackConfig(***, $base, $timeout)"
+}
 
 /** A message posted to a Slack channel by the caller's client. */
 final class SlackImPlugin(config: SlackConfig, client: Client) extends NotificationPlugin[IO] {

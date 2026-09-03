@@ -20,7 +20,9 @@ object WhatsAppChannel extends Channel("WhatsApp") {
 }
 
 /** The business phone number a template is sent from, its token, and where the Cloud API is reached. */
-final case class WhatsAppConfig(accessToken: String, phoneNumberId: String, apiVersion: String, base: Address, timeout: Duration)
+final case class WhatsAppConfig(accessToken: String, phoneNumberId: String, apiVersion: String, base: Address, timeout: Duration) {
+  override def toString: String = s"WhatsAppConfig(***, $phoneNumberId, $apiVersion, $base, $timeout)"
+}
 
 object WhatsAppConfig {
 
