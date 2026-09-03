@@ -4,5 +4,5 @@ object ScalacOptions {
 
   def forVersion(version: String): List[String] =
     if (version.startsWith("3")) Strict ++ List("-Wunused:all")
-    else Strict ++ List("-Ytasty-reader", "-Xlint:-byname-implicit,_", "-Wunused:imports,privates,locals,implicits,nowarn", "-Wdead-code")
+    else Strict ++ List("-Xsource:3", "-Wconf:cat=scala3-migration:s", "-Xsource-features:case-apply-copy-access", "-Ytasty-reader", "-Xlint:-byname-implicit,_", "-Wunused:imports,privates,locals,implicits,nowarn", "-Wdead-code")
 }
