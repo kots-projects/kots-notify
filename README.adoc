@@ -6,7 +6,7 @@ Notification dispatcher: a plugin SPI with channel adapters for email, Slack, Te
 
 [cols="1,3"]
 |===
-| core | `Channel` (open: an adapter module defines its own), `Recipient`, `Notifier`, `ReminderSweep`, templates, delivery states and the delivery log port
+| core | `Channel` (open: an adapter module defines its own), `Recipient`, `Notifier`, reminder timing, templates, delivery states and the delivery log port
 | mem | in-memory plugin registry and delivery log
 | data | delivery log on PostgreSQL through kots-data; `DeliveryTable.schema` creates the table
 | smtp, twilio, slack, telegram | adapters
