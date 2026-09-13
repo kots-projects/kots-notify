@@ -6,6 +6,7 @@ on:
     branches: [master]
 env:
   REGISTRY_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+  COURSIER_TTL: 0s
 
 jobs:
   test:
