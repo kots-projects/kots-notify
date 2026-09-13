@@ -10,7 +10,7 @@ object Dependencies {
   val scala213 = "2.13.18"
   val scala3 = "3.3.8"
 
-  val httpClient = "io.github.kots-projects.http" %% "kots-http-client-core" % "0.1.0-SNAPSHOT"
+  val httpClient = "io.github.kots-projects.http" %% "kots-http-client-core" % "0.1.1"
 
   val common = Seq(catsCore, catsEffect, munitCatsEffect, catsEffectTestkit)
 }
