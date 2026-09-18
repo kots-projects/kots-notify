@@ -3,6 +3,7 @@ package kots.notify.smtp
 import cats.effect.IO
 import cats.effect.Resource
 import cats.syntax.all._
+import kots.http.Address
 import kots.http.Client
 import kots.http.Request
 
@@ -45,20 +46,22 @@ private final class MailContainer(flags: List[String])
 }
 
 /** A mail server in a container, on ports the host allocates, so no port is ever guessed. */
-final class MailServer private (val host: String, val port: Int, api: String, http: Client) {
+final class MailServer private (val host: String, val port: Int, api: Address, http: Client) {
 
   /** Every mail the server holds, oldest first. */
-  def messages: IO[List[ReceivedMail]] = ids.flatMap(_.traverse(id => get(s"/api/v1/message/$id/raw").map(ReceivedMail(_))))
+  def messages: IO[List[ReceivedMail]] = ids.flatMap(_.traverse(id => get("message", id, "raw").map(ReceivedMail(_))))
 
   /** Every mail the server holds, oldest first, as the server decoded it. */
-  def decoded: IO[List[String]] = ids.flatMap(_.traverse(id => get(s"/api/v1/message/$id")))
+  def decoded: IO[List[String]] = ids.flatMap(_.traverse(id => get("message", id)))
 
-  def clear: IO[Unit] = http.send(Request.delete(s"$api/api/v1/messages", MailServer.Bound)).void
+  def clear: IO[Unit] = http.send(Request.delete(api.path("api", "v1", "messages"), MailServer.Bound)).flatMap(_.successful.liftTo[IO]).void
 
   private def ids: IO[List[String]] =
-    get("/api/v1/messages").map(MailServer.Id.findAllMatchIn(_).map(_.group(1)).toList.reverse)
+    get("messages").map(MailServer.Id.findAllMatchIn(_).map(_.group(1)).toList.reverse)
 
-  private def get(path: String): IO[String] = http.send(Request.get(s"$api$path", MailServer.Bound)).map(_.body)
+  /** The body of a successful get of `path` under the api root. */
+  private def get(path: String*): IO[String] =
+    http.send(Request.get(api.path("api" +: "v1" +: path: _*), MailServer.Bound)).flatMap(_.successful.liftTo[IO]).map(_.body)
 }
 
 object MailServer {
@@ -82,8 +85,9 @@ object MailServer {
         container
       })(container => IO.blocking(container.stop())),
       Client.resource(Bound),
-    ).mapN { (container, http) =>
+    ).tupled.evalMap { case (container, http) =>
       val host = container.getHost
-      new MailServer(host, container.getMappedPort(Smtp), s"http://$host:${container.getMappedPort(Api)}", http)
+      IO.fromEither(Address.of(s"http://$host:${container.getMappedPort(Api)}").leftMap(new IllegalStateException(_)))
+        .map(api => new MailServer(host, container.getMappedPort(Smtp), api, http))
     }
 }

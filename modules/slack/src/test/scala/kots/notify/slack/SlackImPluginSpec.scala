@@ -1,65 +1,57 @@
 package kots.notify.slack
 
-import cats.effect.unsafe.implicits.global
-import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage, TestHttpServer}
-import munit.FunSuite
+import cats.effect.IO
+import kots.http.Address
+import kots.http.testkit.{Answer, StubServer}
+import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
+import munit.CatsEffectSuite
 
 import java.time.Duration
 
-/** A message posted to a Slack channel through the web API. */
-class SlackImPluginSpec extends munit.FunSuite {
+/** A message posted to a Slack channel through the web API, driven against a stub. */
+class SlackImPluginSpec extends CatsEffectSuite {
+
+  private val stub = ResourceFunFixture(StubServer.resource)
 
   private val message = RenderedMessage("Booking cancelled", "Check-up \"annual\" with Dr A on 2026-10-02T09:00Z is cancelled.")
-  private val timeout = Duration.ofSeconds(10)
 
-  test("slack posts the message to chat.postMessage with a bearer token") {
-    val server = new TestHttpServer(200).start()
-    try {
-      val recipient = Recipient.slack("#bookings").toOption.get
-      assertEquals(new SlackImPlugin(SlackConfig("xoxb-1", server.baseUri, timeout)).send(recipient, message).unsafeRunSync(), DeliveryOutcome.Delivered)
-      val request = server.requests
-      assertEquals(request.size, 1)
-      assertEquals(request.head.method, "POST")
-      assertEquals(request.head.path, "/api/chat.postMessage")
-      assertEquals(request.head.authorization, "Bearer xoxb-1")
-      assertEquals(request.head.contentType, "application/json")
-      assert(request.head.body.contains("\"channel\":\"#bookings\""), request.head.body)
-      assert(request.head.body.contains("cancelled"), request.head.body)
-      assert(!request.head.body.contains("\n"), request.head.body)
-    } finally server.stop()
+  private val recipient = Recipient.slack("#bookings").fold(fail(_), identity)
+
+  private def plugin(token: String, base: String, timeout: Duration = Duration.ofSeconds(10)) =
+    new SlackImPlugin(SlackConfig(token, Address.of(base).fold(fail(_), identity), timeout))
+
+  stub.test("slack posts the message to chat.postMessage with a bearer token") { server =>
+    (server.next(Answer.of(200, """{"ok":true}""")) *> plugin("xoxb-1", server.baseUri).send(recipient, message)).product(server.take).map {
+      case (outcome, query) =>
+        assertEquals(outcome, DeliveryOutcome.Delivered)
+        assertEquals((query.method, query.path), ("POST", "/api/chat.postMessage"))
+        assertEquals(query.header("Authorization"), Some("Bearer xoxb-1"))
+        assertEquals(query.header("Content-Type"), Some("application/json"))
+        assert(query.body.contains("\"channel\":\"#bookings\""), query.body)
+        assert(query.body.contains("cancelled"), query.body)
+        assert(!query.body.contains("\n"), query.body)
+    }
   }
 
-  test("a quotation mark inside the text is escaped, so the payload stays json") {
-    val server = new TestHttpServer(200).start()
-    try {
-      val recipient = Recipient.slack("#bookings").toOption.get
-      new SlackImPlugin(SlackConfig("t", server.baseUri, timeout)).send(recipient, message).unsafeRunSync()
-      assert(server.requests.head.body.contains("\\\""), server.requests.head.body)
-    } finally server.stop()
+  stub.test("a quotation mark inside the text is escaped, so the payload stays json") { server =>
+    (server.next(Answer.of(200, """{"ok":true}""")) *> plugin("t", server.baseUri).send(recipient, message) *> server.take)
+      .map(query => assert(query.body.contains("\\\""), query.body))
   }
 
   test("the plugin serves the slack channel") {
-    assertEquals(new SlackImPlugin(SlackConfig("t", "http://127.0.0.1:1", Duration.ofSeconds(1))).channel, Channel.Slack)
+    assertEquals(plugin("t", "http://127.0.0.1:1", Duration.ofSeconds(1)).channel, Channel.Slack)
   }
 
-  test("an api that answers with an error status is a refusal, not a delivery") {
-    val server = new TestHttpServer(403).start()
-    try {
-      val recipient = Recipient.slack("#bookings").toOption.get
-      assertEquals(
-        new SlackImPlugin(SlackConfig("t", server.baseUri, timeout)).send(recipient, message).unsafeRunSync(),
-        DeliveryOutcome.Refused("slack answered 403"),
-      )
-    } finally server.stop()
+  stub.test("an api that answers with an error status is a refusal, not a delivery") { server =>
+    (server.next(Answer.of(403, "")) *> plugin("t", server.baseUri).send(recipient, message))
+      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("slack answered 403")))
   }
 
   test("an api that is not there is a refusal, not a raise") {
-    val offline = new TestHttpServer(200).start()
-    val refusedAt = offline.baseUri
-    offline.stop()
-    val recipient = Recipient.slack("#bookings").toOption.get
-    val outcome = new SlackImPlugin(SlackConfig("t", refusedAt, Duration.ofMillis(500))).send(recipient, message).unsafeRunSync()
-    assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
+    StubServer.resource
+      .use(server => IO.pure(server.baseUri))
+      .flatMap(gone => plugin("t", gone, Duration.ofMillis(500)).send(recipient, message))
+      .map(outcome => assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString))
   }
 
   test("the payload names the channel, the text and the unfurled links flag") {

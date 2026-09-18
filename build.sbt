@@ -42,19 +42,19 @@ lazy val twilio = project
   .in(file("modules/twilio"))
   .settings(commonSettings)
   .settings(name := "kots-notify-twilio")
-  .settings(libraryDependencies += httpClient)
+  .settings(libraryDependencies ++= Seq(httpClient, httpClientTestkit))
   .dependsOn(core.jvm % "compile->compile;test->test")
 
 lazy val slack = project
   .in(file("modules/slack"))
   .settings(commonSettings)
   .settings(name := "kots-notify-slack")
-  .settings(libraryDependencies += httpClient)
+  .settings(libraryDependencies ++= Seq(httpClient, httpClientTestkit))
   .dependsOn(core.jvm % "compile->compile;test->test")
 
 lazy val telegram = project
   .in(file("modules/telegram"))
   .settings(commonSettings)
   .settings(name := "kots-notify-telegram")
-  .settings(libraryDependencies += httpClient)
+  .settings(libraryDependencies ++= Seq(httpClient, httpClientTestkit))
   .dependsOn(core.jvm % "compile->compile;test->test")

@@ -1,55 +1,51 @@
 package kots.notify.telegram
 
-import cats.effect.unsafe.implicits.global
-import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage, TestHttpServer}
-import munit.FunSuite
+import cats.effect.IO
+import kots.http.Address
+import kots.http.testkit.{Answer, StubServer}
+import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
+import munit.CatsEffectSuite
 
 import java.time.Duration
 
-/** A message sent to a Telegram chat by a bot. */
-class TelegramImPluginSpec extends munit.FunSuite {
+/** A message sent to a Telegram chat by a bot, driven against a stub. */
+class TelegramImPluginSpec extends CatsEffectSuite {
+
+  private val stub = ResourceFunFixture(StubServer.resource)
 
   private val message = RenderedMessage("Booking cancelled", "Check-up with Dr A on 2026-10-02T09:00Z is cancelled.")
-  private val timeout = Duration.ofSeconds(10)
 
-  test("telegram posts the message to the bot's sendMessage endpoint") {
-    val server = new TestHttpServer(200).start()
-    try {
-      val recipient = Recipient.telegram("123456").toOption.get
-      assertEquals(new TelegramImPlugin(TelegramConfig("bot-1", server.baseUri, timeout)).send(recipient, message).unsafeRunSync(), DeliveryOutcome.Delivered)
-      val request = server.requests
-      assertEquals(request.size, 1)
-      assertEquals(request.head.method, "POST")
-      assertEquals(request.head.path, "/botbot-1/sendMessage")
-      assertEquals(request.head.contentType, "application/json")
-      assertEquals(request.head.authorization, "")
-      assert(request.head.body.contains("\"chat_id\":\"123456\""), request.head.body)
-      assert(request.head.body.contains("cancelled"), request.head.body)
-    } finally server.stop()
+  private val recipient = Recipient.telegram("123456").fold(fail(_), identity)
+
+  private def plugin(token: String, base: String, timeout: Duration = Duration.ofSeconds(10)) =
+    new TelegramImPlugin(TelegramConfig(token, Address.of(base).fold(fail(_), identity), timeout))
+
+  stub.test("telegram posts the message to the bot's sendMessage endpoint, the token's colon kept") { server =>
+    (server.next(Answer.of(200, """{"ok":true}""")) *> plugin("123:bot-1", server.baseUri).send(recipient, message)).product(server.take).map {
+      case (outcome, query) =>
+        assertEquals(outcome, DeliveryOutcome.Delivered)
+        assertEquals((query.method, query.path), ("POST", "/bot123:bot-1/sendMessage"))
+        assertEquals(query.header("Content-Type"), Some("application/json"))
+        assertEquals(query.header("Authorization"), None)
+        assert(query.body.contains("\"chat_id\":\"123456\""), query.body)
+        assert(query.body.contains("cancelled"), query.body)
+    }
   }
 
   test("the plugin serves the telegram channel") {
-    assertEquals(new TelegramImPlugin(TelegramConfig("t", "http://127.0.0.1:1", Duration.ofSeconds(1))).channel, Channel.Telegram)
+    assertEquals(plugin("t", "http://127.0.0.1:1", Duration.ofSeconds(1)).channel, Channel.Telegram)
   }
 
-  test("an api that answers with an error status is a refusal, not a delivery") {
-    val server = new TestHttpServer(403).start()
-    try {
-      val recipient = Recipient.telegram("123456").toOption.get
-      assertEquals(
-        new TelegramImPlugin(TelegramConfig("t", server.baseUri, timeout)).send(recipient, message).unsafeRunSync(),
-        DeliveryOutcome.Refused("telegram answered 403"),
-      )
-    } finally server.stop()
+  stub.test("an api that answers with an error status is a refusal, not a delivery") { server =>
+    (server.next(Answer.of(403, "")) *> plugin("t", server.baseUri).send(recipient, message))
+      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("telegram answered 403")))
   }
 
   test("an api that is not there is a refusal, not a raise") {
-    val offline = new TestHttpServer(200).start()
-    val refusedAt = offline.baseUri
-    offline.stop()
-    val recipient = Recipient.telegram("123456").toOption.get
-    val outcome = new TelegramImPlugin(TelegramConfig("t", refusedAt, Duration.ofMillis(500))).send(recipient, message).unsafeRunSync()
-    assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
+    StubServer.resource
+      .use(server => IO.pure(server.baseUri))
+      .flatMap(gone => plugin("t", gone, Duration.ofMillis(500)).send(recipient, message))
+      .map(outcome => assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString))
   }
 
   test("the payload names the chat and the text") {
