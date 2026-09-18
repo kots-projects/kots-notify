@@ -6,12 +6,12 @@ import munit.FunSuite
 class RecipientSpec extends FunSuite {
 
   test("an email address is trimmed and refused when it is not one") {
-    val held = Recipient.email("  ada@cita.test  ").toOption.get
+    val held = Recipient.email("  ada@example.test  ").toOption.get
     assertEquals(held.channel, Channel.Email)
-    assertEquals(held.address, "ada@cita.test")
+    assertEquals(held.address, "ada@example.test")
     assert(Recipient.email("").isLeft)
-    assert(Recipient.email("ada.cita.test").isLeft)
-    assert(Recipient.email("@cita.test").isLeft)
+    assert(Recipient.email("ada.example.test").isLeft)
+    assert(Recipient.email("@example.test").isLeft)
     assert(Recipient.email("ada@").isLeft)
     assert(Recipient.email("   ").isLeft)
   }
@@ -44,11 +44,11 @@ class RecipientSpec extends FunSuite {
   }
 
   test("the channel decides which rule an address is read against") {
-    assertEquals(Recipient.parse(Channel.Email, "ada@cita.test").toOption.get.channel, Channel.Email)
+    assertEquals(Recipient.parse(Channel.Email, "ada@example.test").toOption.get.channel, Channel.Email)
     assertEquals(Recipient.parse(Channel.Sms, "+447700900123").toOption.get.channel, Channel.Sms)
     assertEquals(Recipient.parse(Channel.Slack, "#bookings").toOption.get.channel, Channel.Slack)
     assertEquals(Recipient.parse(Channel.Telegram, "123456").toOption.get.channel, Channel.Telegram)
-    assert(Recipient.parse(Channel.Telegram, "ada@cita.test").isLeft)
+    assert(Recipient.parse(Channel.Telegram, "ada@example.test").isLeft)
   }
 
   test("a channel names itself the way the plugin of it is written") {
