@@ -1,5 +1,8 @@
 package kots.notify.smtp
 
+import cats.effect.IO
+import cats.effect.Resource
+
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.InetAddress
@@ -8,7 +11,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.LinkedBlockingQueue
 
 /** A server that says its replies in turn, one per line it hears, for answers no real server gives. */
-final class ScriptedSmtp(replies: List[String]) {
+final class ScriptedSmtp private (replies: List[String]) {
 
   private val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
   private val heard = new LinkedBlockingQueue[String]()
@@ -30,13 +33,20 @@ final class ScriptedSmtp(replies: List[String]) {
 
   def port: Int = server.getLocalPort
 
-  /** The lines the client sent, in order. */
-  def lines: List[String] = {
+  /** The lines the client sent, in order, once the script has run. */
+  def lines: IO[List[String]] = IO.blocking {
     thread.join(5000L)
     val held = new java.util.ArrayList[String]()
     heard.drainTo(held)
     List.from(held.toArray(Array.empty[String]))
   }
 
-  def stop(): Unit = server.close()
+  private def stop(): Unit = server.close()
+}
+
+object ScriptedSmtp {
+
+  /** A server that says `replies` in turn, closed on release. */
+  def resource(replies: List[String]): Resource[IO, ScriptedSmtp] =
+    Resource.make(IO.blocking(new ScriptedSmtp(replies)))(server => IO.blocking(server.stop()))
 }
