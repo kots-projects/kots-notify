@@ -150,6 +150,20 @@ class SmtpEmailPluginSpec extends FunSuite {
     assertEquals(SmtpSession.encoded("Termin bestätigt"), "=?utf-8?B?VGVybWluIGJlc3TDpHRpZ3Q=?=")
   }
 
+  test("a long subject outside ascii is folded into words a client accepts, split between characters") {
+    val subject = "Terminbestätigung für Grüße aus Zürich " * 4 + "😀"
+    val words = SmtpSession.encoded(subject).split("\r\n ").toList
+    assert(words.size > 1 && words.forall(_.length <= 75), words.toString)
+    val decoded = words.map(word => new String(java.util.Base64.getDecoder.decode(word.stripPrefix("=?utf-8?B?").stripSuffix("?=")), "UTF-8"))
+    assertEquals(decoded.mkString, subject)
+  }
+
+  test("a long subject arrives whole") {
+    val subject = "Terminbestätigung für Grüße aus Zürich " * 4
+    assertEquals(plugin().send(ada, message.copy(subject = subject)).unsafeRunSync(), DeliveryOutcome.Delivered)
+    assert(smtp.decoded.head.contains(s"\"Subject\":\"$subject\""), smtp.decoded.head.take(600))
+  }
+
   test("the attached calendar declares the method it carries, and REQUEST when it declares none") {
     assertEquals(SmtpSession.method(calendar), "CANCEL")
     assertEquals(SmtpSession.method("BEGIN:VCALENDAR\nEND:VCALENDAR"), "REQUEST")
