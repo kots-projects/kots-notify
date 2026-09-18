@@ -13,11 +13,11 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 
-/** Where the mail server is and who the mail is from. */
-final case class SmtpConfig(host: String, port: Int, from: String, timeout: Duration)
+/** Where the mail server is, who the mail is from, the name the client greets with, and the calendar file name. */
+final case class SmtpConfig(host: String, port: Int, from: String, timeout: Duration, client: String, attachment: String)
 
 /** One SMTP conversation: the greeting, one message, and the codes the server answers. */
-private final class SmtpSession(host: String, port: Int, timeout: Duration) {
+private final class SmtpSession(config: SmtpConfig) {
 
   private val socket = new Socket
   private lazy val reader = new BufferedReader(new InputStreamReader(socket.getInputStream, StandardCharsets.UTF_8))
@@ -25,10 +25,10 @@ private final class SmtpSession(host: String, port: Int, timeout: Duration) {
 
   def connect(from: String): IO[Unit] =
     IO.blocking {
-      socket.connect(new InetSocketAddress(host, port), timeout.toMillis.toInt)
-      socket.setSoTimeout(timeout.toMillis.toInt)
+      socket.connect(new InetSocketAddress(config.host, config.port), config.timeout.toMillis.toInt)
+      socket.setSoTimeout(config.timeout.toMillis.toInt)
       ()
-    } *> read(220) *> command(s"EHLO cita", 250) *> command(s"MAIL FROM:<$from>", 250)
+    } *> read(220) *> command(s"EHLO ${config.client}", 250) *> command(s"MAIL FROM:<$from>", 250)
 
   def to(address: String): IO[Unit] = command(s"RCPT TO:<$address>", 250)
 
@@ -44,7 +44,7 @@ private final class SmtpSession(host: String, port: Int, timeout: Duration) {
           SmtpSession.line(writer, "")
           message.body.linesIterator.foreach(line => SmtpSession.line(writer, SmtpSession.escaped(line)))
         case Some(calendar) =>
-          val boundary = s"cita-${java.util.UUID.randomUUID().toString}"
+          val boundary = s"=_${java.util.UUID.randomUUID().toString}"
           SmtpSession.line(writer, s"""Content-Type: multipart/mixed; boundary="$boundary"""")
           SmtpSession.line(writer, "")
           SmtpSession.line(writer, s"--$boundary")
@@ -55,9 +55,9 @@ private final class SmtpSession(host: String, port: Int, timeout: Duration) {
           SmtpSession.line(writer, s"--$boundary")
           SmtpSession.line(
             writer,
-            s"""Content-Type: text/calendar; charset=utf-8; method=${SmtpSession.method(calendar)}; name="invitation.ics"""",
+            s"""Content-Type: text/calendar; charset=utf-8; method=${SmtpSession.method(calendar)}; name="${config.attachment}"""",
           )
-          SmtpSession.line(writer, """Content-Disposition: attachment; filename="invitation.ics"""")
+          SmtpSession.line(writer, s"""Content-Disposition: attachment; filename="${config.attachment}"""")
           SmtpSession.line(writer, "")
           calendar.linesIterator.foreach(line => SmtpSession.line(writer, SmtpSession.escaped(line)))
           SmtpSession.line(writer, "")
@@ -143,5 +143,5 @@ final class SmtpEmailPlugin(config: SmtpConfig) extends NotificationPlugin[IO] {
       }
 
   private def session: Resource[IO, SmtpSession] =
-    Resource.make(IO(new SmtpSession(config.host, config.port, config.timeout)))(s => s.quit())
+    Resource.make(IO(new SmtpSession(config)))(s => s.quit())
 }
