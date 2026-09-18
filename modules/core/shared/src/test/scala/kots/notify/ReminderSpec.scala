@@ -9,13 +9,11 @@ import java.time.Instant
 /** The sweep: what falls due, who is reminded about it, and how many were told. */
 class ReminderSpec extends FunSuite {
 
+  import ReminderSpec.{Said, Slot}
+
   private val from = Instant.parse("2026-10-02T08:00:00Z")
   private val until = Instant.parse("2026-10-02T10:00:00Z")
   private val lead = Duration.ofHours(24)
-
-  private final case class Slot(id: String)
-
-  private final case class Said(subject: String)
 
   private final class Due(held: List[Slot]) extends ReminderDue[Id, Slot] {
     def due(from: Instant, until: Instant): Id[List[Slot]] = held
@@ -82,4 +80,10 @@ class ReminderSpec extends FunSuite {
     assertEquals(sweep.run(from, until), 0)
     assertEquals(notifier.told, Nil)
   }
+}
+private object ReminderSpec {
+
+  final case class Slot(id: String)
+
+  final case class Said(subject: String)
 }

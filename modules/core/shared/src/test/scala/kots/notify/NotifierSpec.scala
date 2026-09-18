@@ -6,7 +6,7 @@ import munit.FunSuite
 /** The dispatcher: the plugin of the recipient's channel, handed the message already translated. */
 class NotifierSpec extends FunSuite {
 
-  private final case class Said(subject: String, body: String)
+  import NotifierSpec.Said
 
   private final class RecordingPlugin(val channel: Channel, outcome: DeliveryOutcome) extends NotificationPlugin[Id] {
     var sent: List[(Recipient, RenderedMessage)] = Nil
@@ -53,4 +53,8 @@ class NotifierSpec extends FunSuite {
     assertEquals(first.sent, Nil)
     assertEquals(second.sent.size, 1)
   }
+}
+private object NotifierSpec {
+
+  final case class Said(subject: String, body: String)
 }
