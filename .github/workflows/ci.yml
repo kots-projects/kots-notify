@@ -28,7 +28,7 @@ jobs:
       - name: publish the http client
         working-directory: kots-http-client
         run: sbt -batch +publishLocal
-      - run: sbt test
+      - run: sbt -batch +test
 
   publish:
     needs: [test]
