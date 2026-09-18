@@ -13,8 +13,21 @@ import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 
-/** Where the mail server is, who the mail is from, the name the client greets with, and the calendar file name. */
-final case class SmtpConfig(host: String, port: Int, from: String, timeout: Duration, client: String, attachment: String)
+/** A login whose password never shows when printed. */
+final case class SmtpCredentials(user: String, password: String) {
+  override def toString: String = s"SmtpCredentials($user, ***)"
+}
+
+/** Where the server is, who sends, and how the client introduces itself. */
+final case class SmtpConfig(
+    host: String,
+    port: Int,
+    from: String,
+    timeout: Duration,
+    client: String,
+    attachment: String,
+    credentials: Option[SmtpCredentials],
+)
 
 /** One reply: its code and the text of each of its lines. */
 private final case class SmtpReply(code: Int, lines: List[String]) {
@@ -25,7 +38,9 @@ private final case class SmtpReply(code: Int, lines: List[String]) {
 private object SmtpCode {
   val Ready = 220
   val Closing = 221
+  val Authenticated = 235
   val Ok = 250
+  val Challenge = 334
   val StartInput = 354
 }
 
@@ -41,7 +56,20 @@ private final class SmtpSession(config: SmtpConfig) {
       socket.connect(new InetSocketAddress(config.host, config.port), config.timeout.toMillis.toInt)
       socket.setSoTimeout(config.timeout.toMillis.toInt)
       ()
-    } *> expect(SmtpCode.Ready) *> command(s"EHLO ${config.client}", SmtpCode.Ok) *> command(s"MAIL FROM:<$from>", SmtpCode.Ok).void
+    } *> expect(SmtpCode.Ready) *> command(s"EHLO ${config.client}", SmtpCode.Ok)
+      .flatMap(greeted => config.credentials.traverse_(login(_, greeted.lines.drop(1)))) *>
+      command(s"MAIL FROM:<$from>", SmtpCode.Ok).void
+
+  private def login(credentials: SmtpCredentials, extensions: List[String]): IO[Unit] =
+    SmtpSession.mechanism(extensions) match {
+      case Some("PLAIN") =>
+        command(s"AUTH PLAIN ${SmtpSession.base64(s"\u0000${credentials.user}\u0000${credentials.password}")}", SmtpCode.Authenticated).void
+      case Some(_) =>
+        command("AUTH LOGIN", SmtpCode.Challenge) *>
+          command(SmtpSession.base64(credentials.user), SmtpCode.Challenge) *>
+          command(SmtpSession.base64(credentials.password), SmtpCode.Authenticated).void
+      case None => IO.raiseError(new IllegalStateException(s"smtp offers no login this client speaks: ${extensions.mkString(", ")}"))
+    }
 
   def to(address: String): IO[Unit] = command(s"RCPT TO:<$address>", SmtpCode.Ok).void
 
@@ -119,6 +147,18 @@ private object SmtpSession {
     SmtpReply(code, lines.result())
   }
 
+  /** The login mechanism to use of those the server offers, PLAIN before LOGIN. */
+  def mechanism(extensions: List[String]): Option[String] = {
+    val offered = extensions
+      .map(_.toUpperCase)
+      .filter(extension => extension.startsWith("AUTH ") || extension.startsWith("AUTH="))
+      .flatMap(_.drop(5).split(' ').toList)
+      .toSet
+    List("PLAIN", "LOGIN").find(offered.contains)
+  }
+
+  def base64(raw: String): String = java.util.Base64.getEncoder.encodeToString(raw.getBytes(StandardCharsets.UTF_8))
+
   def escaped(line: String): String = if (line.startsWith(".")) s".$line" else line
 
   /** The method the attached calendar declares, which the part must name for a mail client to act on it. */
@@ -132,10 +172,7 @@ private object SmtpSession {
 
   def encoded(subject: String): String =
     if (subject.forall(character => character.toInt < 128 && !character.isControl)) subject
-    else {
-      val bytes = subject.getBytes(StandardCharsets.UTF_8)
-      s"=?utf-8?B?${java.util.Base64.getEncoder.encodeToString(bytes)}?="
-    }
+    else s"=?utf-8?B?${base64(subject)}?="
 }
 
 /** Email over SMTP, one conversation per message. */
