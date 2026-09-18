@@ -4,10 +4,6 @@ import cats.effect.unsafe.implicits.global
 import kots.notify.{DeliveryOutcome, Recipient, RenderedMessage}
 import munit.FunSuite
 
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.net.InetAddress
-import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
@@ -36,7 +32,7 @@ class SmtpAuthSpec extends FunSuite {
 
   private def plugin(credentials: Option[SmtpCredentials], port: Int = smtp.port): SmtpEmailPlugin =
     new SmtpEmailPlugin(
-      SmtpConfig(smtp.host, port, "desk@example.test", Duration.ofSeconds(10), "client.example.test", "appointment.ics", credentials),
+      SmtpConfig(smtp.host, port, "desk@example.test", Duration.ofSeconds(10), "client.example.test", "appointment.ics", credentials, SmtpSecurity.Plain),
     )
 
   test("a client with the right credentials is let through, and its mail delivered") {
@@ -62,38 +58,13 @@ class SmtpAuthSpec extends FunSuite {
   }
 
   test("a server that offers only LOGIN is answered with the user and password in turn") {
-    val server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress)
-    val heard = new java.util.concurrent.LinkedBlockingQueue[String]()
-    val thread = new Thread(() => {
-      val socket = server.accept()
-      val in = new BufferedReader(new InputStreamReader(socket.getInputStream, StandardCharsets.US_ASCII))
-      val out = socket.getOutputStream
-      def say(text: String): Unit = out.write(s"$text\r\n".getBytes(StandardCharsets.US_ASCII))
-      def hear(): String = { val line = in.readLine(); heard.add(line); line }
-      say("220 ready")
-      hear()
-      say("250-scripted\r\n250 AUTH LOGIN")
-      hear()
-      say("334 VXNlcm5hbWU6")
-      hear()
-      say("334 UGFzc3dvcmQ6")
-      hear()
-      say("535 stop here")
-      hear()
-      say("221 bye")
-      socket.close()
-    })
-    thread.setDaemon(true)
-    thread.start()
+    val server = new ScriptedSmtp(List("220 ready", "250-scripted\r\n250 AUTH LOGIN", "334 VXNlcm5hbWU6", "334 UGFzc3dvcmQ6", "535 stop here"))
     try {
-      val outcome = plugin(Some(SmtpCredentials("ada", "secret")), server.getLocalPort).send(ada, message).unsafeRunSync()
+      val outcome = plugin(Some(SmtpCredentials("ada", "secret")), server.port).send(ada, message).unsafeRunSync()
       assert(outcome.toString.contains("535"), outcome.toString)
       val encode = (raw: String) => Base64.getEncoder.encodeToString(raw.getBytes(StandardCharsets.UTF_8))
-      assertEquals(heard.poll(), "EHLO client.example.test")
-      assertEquals(heard.poll(), "AUTH LOGIN")
-      assertEquals(heard.poll(), encode("ada"))
-      assertEquals(heard.poll(), encode("secret"))
-    } finally server.close()
+      assertEquals(server.lines, List("EHLO client.example.test", "AUTH LOGIN", encode("ada"), encode("secret"), "QUIT"))
+    } finally server.stop()
   }
 
   test("PLAIN is preferred, LOGIN taken when it is all there is, and none is a refusal") {
