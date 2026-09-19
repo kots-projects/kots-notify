@@ -34,7 +34,7 @@ class PluginSpiSpec extends FunSuite {
     assertEquals(registry.registered, Nil)
   }
 
-  test("a name that is empty, or starts or ends with a bar, is refused") {
+  test("a name that is empty, or starts or ends with a hyphen, is refused") {
     assert(PluginName.parse("   ").isLeft)
     assert(PluginName.parse("-lead").isLeft)
     assert(PluginName.parse("trail-").isLeft)
