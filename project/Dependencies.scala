@@ -34,7 +34,7 @@ object Dependencies {
   val common = Seq(catsCore, catsEffect, munitCatsEffect, catsEffectTestkit)
 
   /** The java.time api for a platform that has none of its own. */
-  val javaTime = Def.setting("io.github.cquiroz" %%% "scala-java-time" % "2.11.0")
+  val javaTime = Def.setting("io.github.cquiroz" %%% "scala-java-time" % "2.7.0")
 
   /** The common libraries built for whichever platform the project targets. */
   val crossCommon = Def.setting(
