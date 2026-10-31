@@ -1,7 +1,7 @@
 package kots.notify.smtp
 
 import cats.effect.IO
-import kots.notify.{DeliveryOutcome, RenderedMessage}
+import kots.notify.{DeliveryOutcome, RefusalKind, RenderedMessage}
 import munit.CatsEffectSuite
 
 /** A mail server that asks who is sending, and a client that answers with the mechanism it offers. */
@@ -31,13 +31,14 @@ class SmtpAuthSpec extends CatsEffectSuite {
   test("a client with the wrong password is a refusal naming what the server answered") {
     (server().clear *> send(Some(SmtpCredentials("ada", "wrong"))).product(server().messages)).map { case (outcome, held) =>
       assert(outcome.toString.contains("535"), outcome.toString)
+      assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Credentials))
       assertEquals(held, Nil)
     }
   }
 
   test("a client without credentials is refused by a server that requires them") {
     (server().clear *> send(None).product(server().messages)).map { case (outcome, held) =>
-      assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
+      assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Remote), outcome.toString)
       assertEquals(held, Nil)
     }
   }
@@ -53,9 +54,25 @@ class SmtpAuthSpec extends CatsEffectSuite {
       scripted =>
         send(Some(SmtpCredentials("ada", "secret")), scripted.port).product(scripted.lines).map { case (outcome, lines) =>
           assert(outcome.toString.contains("535"), outcome.toString)
+          assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Credentials))
           assertEquals(lines, List("EHLO client.example.test", "AUTH LOGIN", SmtpMail.base64("ada"), SmtpMail.base64("secret"), "QUIT"))
         }
     }
+  }
+
+  private def answered(reply: String): IO[DeliveryOutcome] =
+    ScriptedSmtp.resource(List("220 ready", "250-scripted\r\n250 AUTH PLAIN", reply)).use(scripted => send(Some(SmtpCredentials("ada", "secret")), scripted.port))
+
+  test("a 535 answer to the login is refused credentials") {
+    answered("535 bad credentials").map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Credentials), outcome.toString))
+  }
+
+  test("a 421 answer to the login is unreachable, not refused credentials") {
+    answered("421 shutting down").map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
+  }
+
+  test("a 454 answer to the login is refused by the remote, not refused credentials") {
+    answered("454 try again later").map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Remote), outcome.toString))
   }
 
   test("a refused login leaves no socket open") {

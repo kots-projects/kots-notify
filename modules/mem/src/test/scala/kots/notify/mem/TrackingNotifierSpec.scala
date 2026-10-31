@@ -81,7 +81,7 @@ class TrackingNotifierSpec extends CatsEffectSuite {
   }
 
   test("a refused send frees the claim so the message can be sent again") {
-    val plugin = new Counting(Channel.Sms, Submission.Rejected("later"))
+    val plugin = new Counting(Channel.Sms, Submission.Rejected("later", RefusalKind.Remote))
     notifier(plugin).flatMap { case (n, log) =>
       for {
         _ <- n.notify(id("m1"), to, "hi")
@@ -101,25 +101,26 @@ class TrackingNotifierSpec extends CatsEffectSuite {
   }
 
   test("a refusal is not logged") {
-    notifier(new Plain(Channel.Sms, DeliveryOutcome.Refused("no"))).flatMap { case (n, log) =>
+    notifier(new Plain(Channel.Sms, DeliveryOutcome.Refused("no", RefusalKind.Unreachable))).flatMap { case (n, log) =>
       for {
         out <- n.notify(id("m1"), to, "hi")
         read <- log.message(id("m1"))
       } yield {
-        assertEquals(out, Left(NotificationRefusal.Undelivered(Channel.Sms, "no")))
+        assertEquals(out, Left(NotificationRefusal.Undelivered(Channel.Sms, "no", RefusalKind.Unreachable)))
         assertEquals(read, None)
       }
     }
   }
 
   test("a rejected submission is a refusal and a missing plugin or wording is named") {
-    notifier(new Counting(Channel.Sms, Submission.Rejected("bad number"))).flatMap { case (n, _) =>
+    notifier(new Counting(Channel.Sms, Submission.Rejected("bad number", RefusalKind.Recipient))).flatMap { case (n, _) =>
       for {
         rejected <- n.notify(id("m1"), to, "hi")
         none <- n.notify(id("m2"), Recipient.slack("#a").fold(sys.error, identity), "hi")
         unworded <- n.notify(id("m3"), to, "")
       } yield {
-        assertEquals(rejected, Left(NotificationRefusal.Undelivered(Channel.Sms, "bad number")))
+        assertEquals(rejected, Left(NotificationRefusal.Undelivered(Channel.Sms, "bad number", RefusalKind.Recipient)))
+        assertEquals(Submission.outcome(Submission.Rejected("busy", RefusalKind.Remote)), DeliveryOutcome.Refused("busy", RefusalKind.Remote))
         assertEquals(none, Left(NotificationRefusal.NoPluginFor(Channel.Slack)))
         assertEquals(unworded, Left(NotificationRefusal.Unrenderable(Channel.Sms, "empty")))
       }

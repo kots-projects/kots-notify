@@ -54,6 +54,25 @@ Signatures: Twilio `X-Twilio-Signature` (HMAC-SHA1), WhatsApp
 `X-Hub-Signature-256` (HMAC-SHA256). Neither carries a timestamp; replays are
 harmless because the log is idempotent.
 
+== Refusals
+
+A refused send carries a `RefusalKind` next to its reason, on
+`DeliveryOutcome.Refused`, `Submission.Rejected` and
+`NotificationRefusal.Undelivered`:
+
+[cols="1,3",options="header"]
+|===
+| Kind | Meaning
+
+| `Unreachable` | retry later: connection refused or timed out, TLS failure, a conversation cut, a reply that is no reply (no code, or two codes), an SMTP 421, an error with no answer
+| `Credentials` | the relay refused the login for good (SMTP 5xx to AUTH)
+| `Recipient` | the relay refused the recipient for good (SMTP 5xx to RCPT)
+| `Remote` | the remote answered and refused: any other SMTP reply, 4xx included, a missing extension, an error status or body of a web API
+| `Local` | refused before any remote was asked: a sender that is no address, a message without an approved template
+|===
+
+A timeout after the message text was sent is `Unreachable`, though the relay may have accepted the mail.
+
 == License
 
 LGPL-3.0-or-later. See `COPYING` and `COPYING.LESSER`.

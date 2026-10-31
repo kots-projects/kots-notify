@@ -3,7 +3,7 @@ package kots.notify.twilio
 import cats.effect.IO
 import io.circe.parser
 import kots.http.{Address, Body, Client, Header, Method, Request, Unexpected}
-import kots.notify.{Channel, DeliveryOutcome, ProviderMessageId, Recipient, RenderedMessage, Submission, TrackedPlugin}
+import kots.notify.{Channel, DeliveryOutcome, ProviderMessageId, Recipient, RefusalKind, RenderedMessage, Submission, TrackedPlugin}
 
 import java.nio.charset.StandardCharsets
 import java.time.Duration
@@ -29,9 +29,9 @@ final class TwilioSmsPlugin(config: TwilioConfig, client: Client) extends Tracke
       .attempt
       .map {
         case Right(reply)                     => Submission.Accepted(TwilioSmsPlugin.sid(reply.body))
-        case Left(Unexpected(reply))          => Submission.Rejected(s"twilio answered ${reply.status}")
-        case Left(error: java.io.IOException) => Submission.Rejected(s"twilio transport failed: ${error.getMessage}")
-        case Left(error)                      => Submission.Rejected(s"twilio failed: ${error.getMessage}")
+        case Left(Unexpected(reply))          => Submission.Rejected(s"twilio answered ${reply.status}", RefusalKind.Remote)
+        case Left(error: java.io.IOException) => Submission.Rejected(s"twilio transport failed: ${error.getMessage}", RefusalKind.Unreachable)
+        case Left(error)                      => Submission.Rejected(s"twilio failed: ${error.getMessage}", RefusalKind.Unreachable)
       }
 
   private def request(recipient: Recipient, message: RenderedMessage): Request =

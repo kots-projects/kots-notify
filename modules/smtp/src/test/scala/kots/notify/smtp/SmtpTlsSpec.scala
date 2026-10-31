@@ -2,7 +2,7 @@ package kots.notify.smtp
 
 import cats.effect.IO
 import cats.syntax.all._
-import kots.notify.{DeliveryOutcome, RenderedMessage}
+import kots.notify.{DeliveryOutcome, RefusalKind, RenderedMessage}
 import munit.CatsEffectSuite
 
 import javax.net.ssl.SSLContext
@@ -54,16 +54,16 @@ class SmtpTlsSpec extends CatsEffectSuite {
     }
   }
 
-  test("a server whose certificate is not trusted is a refusal, and nothing is sent") {
+  test("a server whose certificate is not trusted is unreachable, and nothing is sent") {
     sent(upgraded, SmtpSecurity.StartTls(SSLContext.getDefault)).map { case (outcome, held) =>
-      assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
+      assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Unreachable), outcome.toString)
       assertEquals(held, Nil)
     }
   }
 
   test("a client in the clear is refused by a server that requires STARTTLS") {
     sent(upgraded, SmtpSecurity.Plain).map { case (outcome, held) =>
-      assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
+      assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Remote), outcome.toString)
       assertEquals(held, Nil)
     }
   }
@@ -73,6 +73,7 @@ class SmtpTlsSpec extends CatsEffectSuite {
       val config = TestConfig.of("127.0.0.1", scripted.port).copy(security = SmtpSecurity.StartTls(certificate.context))
       new SmtpEmailPlugin(config).send(TestConfig.ada, message).product(scripted.lines).map { case (outcome, lines) =>
         assert(outcome.toString.contains("STARTTLS"), outcome.toString)
+        assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Remote))
         assertEquals(lines, List("EHLO client.example.test", "QUIT"))
       }
     }

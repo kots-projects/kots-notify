@@ -1,9 +1,10 @@
 package kots.notify.smtp
 
 import cats.data.NonEmptyList
+import kots.notify.RefusalKind
 
-/** One command and the reply code it must be answered with. */
-private[smtp] final case class SmtpStep(command: String, expected: Int) {
+/** One command, the reply code it must get, and what a refusal of it is. */
+private[smtp] final case class SmtpStep(command: String, expected: Int, refusal: RefusalKind) {
   override def toString: String = s"SmtpStep(${command.takeWhile(_ != ' ')}, $expected)"
 }
 
@@ -17,16 +18,16 @@ private[smtp] object SmtpMechanism {
   case object Plain extends SmtpMechanism("PLAIN") {
     def exchange(credentials: SmtpCredentials): NonEmptyList[SmtpStep] =
       NonEmptyList.one(
-        SmtpStep(s"AUTH PLAIN ${SmtpMail.base64(s"\u0000${credentials.user}\u0000${credentials.password}")}", SmtpCode.Authenticated),
+        SmtpStep(s"AUTH PLAIN ${SmtpMail.base64(s"\u0000${credentials.user}\u0000${credentials.password}")}", SmtpCode.Authenticated, RefusalKind.Credentials),
       )
   }
 
   case object Login extends SmtpMechanism("LOGIN") {
     def exchange(credentials: SmtpCredentials): NonEmptyList[SmtpStep] =
       NonEmptyList.of(
-        SmtpStep("AUTH LOGIN", SmtpCode.Challenge),
-        SmtpStep(SmtpMail.base64(credentials.user), SmtpCode.Challenge),
-        SmtpStep(SmtpMail.base64(credentials.password), SmtpCode.Authenticated),
+        SmtpStep("AUTH LOGIN", SmtpCode.Challenge, RefusalKind.Credentials),
+        SmtpStep(SmtpMail.base64(credentials.user), SmtpCode.Challenge, RefusalKind.Credentials),
+        SmtpStep(SmtpMail.base64(credentials.password), SmtpCode.Authenticated, RefusalKind.Credentials),
       )
   }
 

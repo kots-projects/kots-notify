@@ -13,5 +13,5 @@ object DeliveryOutcome {
 
   case object Delivered extends DeliveryOutcome
 
-  final case class Refused(reason: String) extends DeliveryOutcome
+  final case class Refused(reason: String, kind: RefusalKind) extends DeliveryOutcome
 }

@@ -3,7 +3,7 @@ package kots.notify.twilio
 import cats.effect.IO
 import kots.http.{Address, Client, FakeClient}
 import kots.http.testkit.{Answer, StubServer}
-import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
+import kots.notify.{Channel, DeliveryOutcome, Recipient, RefusalKind, RenderedMessage}
 import munit.CatsEffectSuite
 
 import java.nio.charset.StandardCharsets
@@ -61,14 +61,20 @@ class TwilioSmsPluginSpec extends CatsEffectSuite {
 
   stub.test("an api that answers with an error status is a refusal, not a delivery") { server =>
     (server.next(Answer.of(401, "{}")) *> plugin(server.baseUri).send(recipient, message))
-      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("twilio answered 401")))
+      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("twilio answered 401", RefusalKind.Remote)))
   }
 
   test("an api that is not there is a refusal, not a raise") {
     StubServer.resource
       .use(server => IO.pure(server.baseUri))
       .flatMap(gone => plugin(gone, Duration.ofMillis(500)).send(recipient, message))
-      .map(outcome => assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString))
+      .map(outcome => assertEquals(Some(outcome).collect { case DeliveryOutcome.Refused(_, kind) => kind }, Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
+  }
+
+  test("a client that raises with no answer is unreachable, not a raise") {
+    val broken = new Client { def send(request: kots.http.Request): IO[kots.http.Reply] = IO.raiseError(new IllegalStateException("no answer")) }
+    new TwilioSmsPlugin(TwilioConfig("AC1", "token1", "+441234000000", address("http://127.0.0.1:1"), Duration.ofSeconds(1)), broken).send(recipient, message)
+      .map(outcome => assertEquals(Some(outcome).collect { case DeliveryOutcome.Refused(_, kind) => kind }, Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
   }
 
   test("every message is sent through the client the plugin is given") {

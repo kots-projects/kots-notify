@@ -40,7 +40,7 @@ final class WhatsAppPlugin(config: WhatsAppConfig, client: Client) extends Track
 
   def submit(recipient: Recipient, message: RenderedMessage): IO[Submission] =
     message.template match {
-      case None => IO.pure(Submission.Rejected("whatsapp sends approved template messages only"))
+      case None => IO.pure(Submission.Rejected("whatsapp sends approved template messages only", RefusalKind.Local))
       case Some(template) =>
         client
           .send(
@@ -56,9 +56,9 @@ final class WhatsAppPlugin(config: WhatsAppConfig, client: Client) extends Track
           .attempt
           .map {
             case Right(reply)                     => Submission.Accepted(WhatsAppPlugin.messageId(reply.body))
-            case Left(Unexpected(reply))          => Submission.Rejected(WhatsAppPlugin.refusal(reply.status, reply.body))
-            case Left(error: java.io.IOException) => Submission.Rejected(s"whatsapp transport failed: ${error.getMessage}")
-            case Left(error)                      => Submission.Rejected(s"whatsapp failed: ${error.getMessage}")
+            case Left(Unexpected(reply))          => Submission.Rejected(WhatsAppPlugin.refusal(reply.status, reply.body), RefusalKind.Remote)
+            case Left(error: java.io.IOException) => Submission.Rejected(s"whatsapp transport failed: ${error.getMessage}", RefusalKind.Unreachable)
+            case Left(error)                      => Submission.Rejected(s"whatsapp failed: ${error.getMessage}", RefusalKind.Unreachable)
           }
     }
 }

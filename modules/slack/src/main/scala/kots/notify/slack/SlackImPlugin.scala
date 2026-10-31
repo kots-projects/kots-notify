@@ -4,7 +4,7 @@ import cats.effect.IO
 import io.circe.Json
 import kots.http.{Address, Client, Header, Method, Request, Unexpected}
 import kots.http.json.JsonBody
-import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, RenderedMessage}
+import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, RefusalKind, RenderedMessage}
 
 import java.time.Duration
 
@@ -33,9 +33,9 @@ final class SlackImPlugin(config: SlackConfig, client: Client) extends Notificat
       .attempt
       .map {
         case Right(reply)                     => SlackImPlugin.outcome(reply.body)
-        case Left(Unexpected(reply))          => DeliveryOutcome.Refused(s"slack answered ${reply.status}")
-        case Left(error: java.io.IOException) => DeliveryOutcome.Refused(s"slack transport failed: ${error.getMessage}")
-        case Left(error)                      => DeliveryOutcome.Refused(s"slack failed: ${error.getMessage}")
+        case Left(Unexpected(reply))          => DeliveryOutcome.Refused(s"slack answered ${reply.status}", RefusalKind.Remote)
+        case Left(error: java.io.IOException) => DeliveryOutcome.Refused(s"slack transport failed: ${error.getMessage}", RefusalKind.Unreachable)
+        case Left(error)                      => DeliveryOutcome.Refused(s"slack failed: ${error.getMessage}", RefusalKind.Unreachable)
       }
 }
 
@@ -44,10 +44,10 @@ object SlackImPlugin {
   /** The outcome of a 200 answer: Slack reports refusal in the body. */
   def outcome(body: String): DeliveryOutcome =
     io.circe.parser.parse(body).toOption.map(_.hcursor) match {
-      case None => DeliveryOutcome.Refused("slack answered a body that is not json")
+      case None => DeliveryOutcome.Refused("slack answered a body that is not json", RefusalKind.Remote)
       case Some(read) =>
         if (read.get[Boolean]("ok").contains(true)) DeliveryOutcome.Delivered
-        else DeliveryOutcome.Refused(s"slack refused: ${read.get[String]("error").getOrElse("no reason given")}")
+        else DeliveryOutcome.Refused(s"slack refused: ${read.get[String]("error").getOrElse("no reason given")}", RefusalKind.Remote)
     }
 
   /** The body chat.postMessage reads: the channel, the text, links not unfurled. */

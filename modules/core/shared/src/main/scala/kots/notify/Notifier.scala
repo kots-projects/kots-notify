@@ -10,7 +10,7 @@ object NotificationRefusal {
 
   final case class NoPluginFor(channel: Channel) extends NotificationRefusal
 
-  final case class Undelivered(channel: Channel, reason: String) extends NotificationRefusal
+  final case class Undelivered(channel: Channel, reason: String, kind: RefusalKind) extends NotificationRefusal
 
   final case class Unrenderable(channel: Channel, reason: String) extends NotificationRefusal
 }
@@ -30,8 +30,8 @@ final class Notifier[F[_]: Monad, N](plugins: NotificationPlugins[F], render: N 
       case Some(plugin) =>
         plugin.send(recipient, render(notification)).map {
           case DeliveryOutcome.Delivered => Right(DeliveryOutcome.Delivered)
-          case DeliveryOutcome.Refused(reason) =>
-            Left(NotificationRefusal.Undelivered(recipient.channel, reason))
+          case DeliveryOutcome.Refused(reason, kind) =>
+            Left(NotificationRefusal.Undelivered(recipient.channel, reason, kind))
         }
     }
 }

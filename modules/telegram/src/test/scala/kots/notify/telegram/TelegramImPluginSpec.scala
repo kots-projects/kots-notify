@@ -3,7 +3,7 @@ package kots.notify.telegram
 import cats.effect.IO
 import kots.http.{Address, Client, FakeClient}
 import kots.http.testkit.{Answer, StubServer}
-import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
+import kots.notify.{Channel, DeliveryOutcome, Recipient, RefusalKind, RenderedMessage}
 import munit.CatsEffectSuite
 
 import java.time.Duration
@@ -42,14 +42,14 @@ class TelegramImPluginSpec extends CatsEffectSuite {
 
   stub.test("an api that answers with an error status is a refusal, not a delivery") { server =>
     (server.next(Answer.of(403, "")) *> plugin("t", server.baseUri).send(recipient, message))
-      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("telegram answered 403")))
+      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("telegram answered 403", RefusalKind.Remote)))
   }
 
   test("an api that is not there is a refusal, not a raise") {
     StubServer.resource
       .use(server => IO.pure(server.baseUri))
       .flatMap(gone => plugin("t", gone, Duration.ofMillis(500)).send(recipient, message))
-      .map(outcome => assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString))
+      .map(outcome => assertEquals(Some(outcome).collect { case DeliveryOutcome.Refused(_, kind) => kind }, Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
   }
 
   test("the payload names the chat and the text") {
@@ -63,6 +63,12 @@ class TelegramImPluginSpec extends CatsEffectSuite {
       assertEquals(read.get[String]("text"), Right(awkward))
       assertEquals(read.get[String]("chat_id"), Right("123456"))
     }
+  }
+
+  test("a client that raises with no answer is unreachable, not a raise") {
+    val broken = new Client { def send(request: kots.http.Request): IO[kots.http.Reply] = IO.raiseError(new IllegalStateException("no answer")) }
+    new TelegramImPlugin(TelegramConfig("t", Address.of("http://127.0.0.1:1").fold(fail(_), identity), Duration.ofSeconds(1)), broken).send(recipient, message)
+      .map(outcome => assertEquals(Some(outcome).collect { case DeliveryOutcome.Refused(_, kind) => kind }, Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
   }
 
   test("every message is sent through the client the plugin is given") {
@@ -86,7 +92,7 @@ class TelegramImPluginSpec extends CatsEffectSuite {
 
   test("a refusal for an unreachable api carries no bot token") {
     plugin("bot-secret-77", "http://127.0.0.1:1", Duration.ofMillis(500)).send(recipient, message).map {
-      case DeliveryOutcome.Refused(reason) => assert(!reason.contains("bot-secret-77"), reason)
+      case DeliveryOutcome.Refused(reason, _) => assert(!reason.contains("bot-secret-77"), reason)
       case other                           => fail(other.toString)
     }
   }

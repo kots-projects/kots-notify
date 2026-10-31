@@ -37,15 +37,15 @@ class NotifierSpec extends FunSuite {
     assertEquals(notifier.notify(recipient, notification), Left(NotificationRefusal.NoPluginFor(Channel.Telegram)))
   }
 
-  test("a plugin that refuses becomes a refusal naming the channel and the reason") {
-    val plugin = new RecordingPlugin(Channel.Slack, DeliveryOutcome.Refused("channel archived"))
+  test("a plugin that refuses becomes a refusal naming the channel, the reason and its kind") {
+    val plugin = new RecordingPlugin(Channel.Slack, DeliveryOutcome.Refused("channel archived", RefusalKind.Recipient))
     val notifier = Notifier.of[Id, Said](NotificationPlugins.of(Seq(plugin)), rendered)
     val recipient = Recipient.slack("#bookings").toOption.get
-    assertEquals(notifier.notify(recipient, notification), Left(NotificationRefusal.Undelivered(Channel.Slack, "channel archived")))
+    assertEquals(notifier.notify(recipient, notification), Left(NotificationRefusal.Undelivered(Channel.Slack, "channel archived", RefusalKind.Recipient)))
   }
 
   test("the last plugin registered for a channel wins") {
-    val first = new RecordingPlugin(Channel.Email, DeliveryOutcome.Refused("stale"))
+    val first = new RecordingPlugin(Channel.Email, DeliveryOutcome.Refused("stale", RefusalKind.Remote))
     val second = new RecordingPlugin(Channel.Email, DeliveryOutcome.Delivered)
     val notifier = Notifier.of[Id, Said](NotificationPlugins.of(Seq(first, second)), rendered)
     val recipient = Recipient.email("ada@example.test").toOption.get
