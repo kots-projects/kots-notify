@@ -2,7 +2,7 @@ package kots.notify.smtp
 
 import cats.effect.IO
 import cats.syntax.all._
-import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
+import kots.notify.{Channel, DeliveryOutcome, Recipient, RefusalKind, RenderedMessage}
 import munit.CatsEffectSuite
 
 import java.lang.management.ManagementFactory
@@ -47,8 +47,8 @@ class SmtpEmailPluginSpec extends CatsEffectSuite {
       case other                                   => IO.raiseError(new AssertionError(s"not one delivered mail: $other"))
     }
 
-  private def refused(outcome: (DeliveryOutcome, List[ReceivedMail])): Unit = {
-    assert(outcome._1.isInstanceOf[DeliveryOutcome.Refused], outcome._1.toString)
+  private def refused(kind: RefusalKind)(outcome: (DeliveryOutcome, List[ReceivedMail])): Unit = {
+    assertEquals(TestConfig.kind(outcome._1), Some(kind), outcome._1.toString)
     assertEquals(outcome._2, Nil)
   }
 
@@ -112,16 +112,16 @@ class SmtpEmailPluginSpec extends CatsEffectSuite {
     }
   }
 
-  test("a recipient the server refuses is a refusal, not a delivery") {
-    sent(Recipient.email("nobody@example.test").fold(sys.error, identity), message).map(refused)
+  test("a recipient the server refuses is a refusal of the recipient, not a delivery") {
+    sent(Recipient.email("nobody@example.test").fold(sys.error, identity), message).map(refused(RefusalKind.Recipient))
   }
 
-  test("a sender that would break the envelope is a refusal, and nothing is sent") {
+  test("a sender that would break the envelope is refused here, and nothing is sent") {
     val forged = new SmtpEmailPlugin(TestConfig.of(server().host, server().port).copy(from = "desk@example.test>\r\nRCPT TO:<eve@example.test"))
-    sent(ada, message, forged).map(refused)
+    sent(ada, message, forged).map(refused(RefusalKind.Local))
   }
 
-  test("a server that is not listening is a refusal, not a raise") {
+  test("a server that is not listening is unreachable, not a raise") {
     val port = IO.blocking {
       val closed = new ServerSocket(0)
       try closed.getLocalPort
@@ -129,7 +129,58 @@ class SmtpEmailPluginSpec extends CatsEffectSuite {
     }
     port.flatMap { free =>
       new SmtpEmailPlugin(TestConfig.of("127.0.0.1", free).copy(timeout = Duration.ofMillis(500))).send(ada, message)
-    }.map(outcome => assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString))
+    }.map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
+  }
+
+  private def scripted(replies: String*): IO[DeliveryOutcome] =
+    ScriptedSmtp.resource(replies.toList).use { server =>
+      new SmtpEmailPlugin(TestConfig.of("127.0.0.1", server.port).copy(timeout = Duration.ofMillis(500))).send(ada, message)
+    }
+
+  test("a server that never greets is unreachable once the timeout passes") {
+    scripted().map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
+  }
+
+  test("a server that hangs up mid-conversation is unreachable") {
+    scripted("220 ready").map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
+  }
+
+  test("a server that answers no reply code is unreachable") {
+    scripted("220 ready", "hello").map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
+  }
+
+  test("a recipient refused by reply code is a refusal of the recipient") {
+    scripted("220 ready", "250 scripted", "250 sender ok", "550 no such user")
+      .map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Recipient), outcome.toString))
+  }
+
+  test("a message the server refuses after its text is refused by the remote") {
+    scripted("220 ready", "250 scripted", "250 sender ok", "250 recipient ok", "354 go on", "554 message refused")
+      .map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Remote), outcome.toString))
+  }
+
+  test("a server that greets with 421 is unreachable") {
+    scripted("421 shutting down").map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
+  }
+
+  test("a 421 answer to the recipient is unreachable, not a refused recipient") {
+    scripted("220 ready", "250 scripted", "250 sender ok", "421 shutting down")
+      .map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
+  }
+
+  test("a 451 answer to the recipient is refused by the remote, not a refused recipient") {
+    scripted("220 ready", "250 scripted", "250 sender ok", "451 try again later")
+      .map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Remote), outcome.toString))
+  }
+
+  test("a reply whose lines carry two codes is unreachable, like a reply with none") {
+    scripted("220 ready", "250-scripted\r\n251 odd")
+      .map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
+  }
+
+  test("a sender the server refuses is refused by the remote") {
+    scripted("220 ready", "250 scripted", "550 sender refused")
+      .map(outcome => assertEquals(TestConfig.kind(outcome), Some[RefusalKind](RefusalKind.Remote), outcome.toString))
   }
 
   test("a finished conversation leaves no socket open") {

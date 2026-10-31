@@ -55,13 +55,13 @@ class WhatsAppPluginSpec extends CatsEffectSuite {
 
   test("a message without an approved template is refused before any request") {
     plugin("http://127.0.0.1:1").send(to, RenderedMessage("", "free text")).map { outcome =>
-      assertEquals(outcome, DeliveryOutcome.Refused("whatsapp sends approved template messages only"))
+      assertEquals(outcome, DeliveryOutcome.Refused("whatsapp sends approved template messages only", RefusalKind.Local))
     }
   }
 
   stub.test("a wrong token is a refusal carrying the provider's error code") { server =>
     plugin(server.baseUri, token = "other").send(to, approved).map { outcome =>
-      assertEquals(outcome, DeliveryOutcome.Refused("whatsapp answered 401 (error 190)"))
+      assertEquals(outcome, DeliveryOutcome.Refused("whatsapp answered 401 (error 190)", RefusalKind.Remote))
       assertEquals(server.received, Nil)
     }
   }
@@ -69,7 +69,7 @@ class WhatsAppPluginSpec extends CatsEffectSuite {
   stub.test("a recipient the provider refuses is a refusal with its code") { server =>
     val bare = Recipient.parse(WhatsAppChannel, "+99999999999999").fold(fail(_), identity)
     val wrongPhone = new WhatsAppPlugin(WhatsAppConfig("EAAtoken", "9999", "v21.0", address(server.baseUri), Duration.ofSeconds(5)), client())
-    wrongPhone.send(bare, approved).map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("whatsapp answered 404 (error 100)")))
+    wrongPhone.send(bare, approved).map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("whatsapp answered 404 (error 100)", RefusalKind.Remote)))
   }
 
   stub.test("an error reply that is not json is a refusal by status") { server =>
@@ -77,9 +77,15 @@ class WhatsAppPluginSpec extends CatsEffectSuite {
     broken.send(to, approved).map(outcome => assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString))
   }
 
+  test("a client that raises with no answer is unreachable, not a raise") {
+    val broken = new Client { def send(request: kots.http.Request): IO[kots.http.Reply] = IO.raiseError(new IllegalStateException("no answer")) }
+    new WhatsAppPlugin(WhatsAppConfig("EAAtoken", "1055", "v21.0", address("http://127.0.0.1:1"), Duration.ofSeconds(1)), broken).send(to, approved)
+      .map(outcome => assertEquals(Some(outcome).collect { case DeliveryOutcome.Refused(_, kind) => kind }, Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
+  }
+
   test("a server that is not there is a refusal, not a raise") {
     CloudApiStub.resource().use(s => IO.pure(s.baseUri)).flatMap(gone => plugin(gone, timeout = Duration.ofMillis(500)).send(to, approved)).map { outcome =>
-      assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString)
+      assertEquals(Some(outcome).collect { case DeliveryOutcome.Refused(_, kind) => kind }, Some[RefusalKind](RefusalKind.Unreachable), outcome.toString)
     }
   }
 

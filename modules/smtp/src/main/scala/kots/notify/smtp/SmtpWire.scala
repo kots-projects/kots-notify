@@ -3,6 +3,7 @@ package kots.notify.smtp
 import cats.effect.IO
 import cats.effect.Resource
 import cats.syntax.all._
+import kots.notify.RefusalKind
 
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -22,12 +23,12 @@ private[smtp] final class SmtpWire private (socket: Socket, reader: BufferedRead
       writer.flush()
     }
 
-  def expect(expected: Int): IO[SmtpReply] =
+  def expect(expected: Int, refusal: RefusalKind): IO[SmtpReply] =
     SmtpReply.read(IO.blocking(Option(reader.readLine()))).flatTap { reply =>
-      IO.raiseError(SmtpFailure.Rejected(reply, expected)).whenA(reply.code != expected)
+      IO.raiseError(SmtpFailure.Rejected(reply, expected, SmtpCode.kind(reply.code, refusal))).whenA(reply.code != expected)
     }
 
-  def step(step: SmtpStep): IO[SmtpReply] = write(List(step.command)) *> expect(step.expected)
+  def step(step: SmtpStep): IO[SmtpReply] = write(List(step.command)) *> expect(step.expected, step.refusal)
 
   /** This connection encrypted in place, the server's certificate checked against `host`. */
   def upgrade(host: String, port: Int, context: SSLContext): Resource[IO, SmtpWire] =

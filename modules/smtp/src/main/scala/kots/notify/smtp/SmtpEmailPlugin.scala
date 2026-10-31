@@ -2,7 +2,7 @@ package kots.notify.smtp
 
 import cats.effect.IO
 import cats.syntax.all._
-import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, RenderedMessage}
+import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, RefusalKind, RenderedMessage}
 
 /** Email over SMTP, one conversation per message. */
 final class SmtpEmailPlugin(config: SmtpConfig) extends NotificationPlugin[IO] {
@@ -13,7 +13,7 @@ final class SmtpEmailPlugin(config: SmtpConfig) extends NotificationPlugin[IO] {
 
   def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
     sender.fold(
-      reason => IO.pure(DeliveryOutcome.Refused(s"smtp sender is not an address: $reason")),
+      reason => IO.pure(DeliveryOutcome.Refused(s"smtp sender is not an address: $reason", RefusalKind.Local)),
       from => deliver(SmtpEnvelope(from.address, recipient.address, config.client, config.attachment), message),
     )
 
@@ -23,7 +23,7 @@ final class SmtpEmailPlugin(config: SmtpConfig) extends NotificationPlugin[IO] {
       .use { wire =>
         SmtpConversation.envelope(envelope.from, envelope.recipient).traverse_(wire.step) *>
           SmtpEmailPlugin.stamp.flatMap(stamp => wire.write(SmtpMail.lines(envelope, message, stamp))) *>
-          wire.expect(SmtpCode.Ok)
+          wire.expect(SmtpCode.Ok, RefusalKind.Remote)
       }
       .attempt
       .map(_.fold(SmtpEmailPlugin.refusal, _ => DeliveryOutcome.Delivered))
@@ -34,11 +34,9 @@ private object SmtpEmailPlugin {
   private val stamp: IO[SmtpStamp] = (IO.realTimeInstant, IO.randomUUID, IO.randomUUID).mapN(SmtpStamp.apply)
 
   private def refusal(error: Throwable): DeliveryOutcome =
-    DeliveryOutcome.Refused(error match {
-      case transport: java.io.IOException => s"smtp transport failed: ${transport.getMessage}"
-      case SmtpFailure.Closed            => s"smtp transport failed: ${SmtpFailure.Closed.reason}"
-      case garbled: SmtpFailure.Garbled  => s"smtp transport failed: ${garbled.reason}"
-      case failure: SmtpFailure          => s"smtp refused the message: ${failure.reason}"
-      case other                         => s"smtp failed: ${other.getMessage}"
-    })
+    error match {
+      case failure: SmtpFailure if failure.kind != RefusalKind.Unreachable =>
+        DeliveryOutcome.Refused(s"smtp refused the message: ${failure.reason}", failure.kind)
+      case other => DeliveryOutcome.Refused(s"smtp transport failed: ${other.getMessage}", RefusalKind.Unreachable)
+    }
 }

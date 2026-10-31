@@ -36,8 +36,8 @@ final class TrackingNotifier[F[_]: Monad: Clock, N](
         case Some(known) => Monad[F].pure(Right(known))
         case None =>
           submission(plugin, recipient, message).flatMap {
-            case Submission.Rejected(reason) =>
-              log.release(id).as(Left(NotificationRefusal.Undelivered(recipient.channel, reason)))
+            case Submission.Rejected(reason, kind) =>
+              log.release(id).as(Left(NotificationRefusal.Undelivered(recipient.channel, reason, kind)))
             case Submission.Accepted(None)           => Monad[F].pure(Right(claimed))
             case Submission.Accepted(Some(provider)) => log.attach(id, provider).map(Right(_))
           }
@@ -50,7 +50,7 @@ final class TrackingNotifier[F[_]: Monad: Clock, N](
       case plain =>
         plain.send(recipient, message).map {
           case DeliveryOutcome.Delivered       => Submission.Accepted(None)
-          case DeliveryOutcome.Refused(reason) => Submission.Rejected(reason)
+          case DeliveryOutcome.Refused(reason, kind) => Submission.Rejected(reason, kind)
         }
     }
 }

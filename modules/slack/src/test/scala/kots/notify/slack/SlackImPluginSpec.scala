@@ -3,7 +3,7 @@ package kots.notify.slack
 import cats.effect.IO
 import kots.http.{Address, Client, FakeClient}
 import kots.http.testkit.{Answer, StubServer}
-import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
+import kots.notify.{Channel, DeliveryOutcome, Recipient, RefusalKind, RenderedMessage}
 import munit.CatsEffectSuite
 
 import java.time.Duration
@@ -48,24 +48,24 @@ class SlackImPluginSpec extends CatsEffectSuite {
 
   stub.test("an api that answers with an error status is a refusal, not a delivery") { server =>
     (server.next(Answer.of(403, "")) *> plugin("t", server.baseUri).send(recipient, message))
-      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("slack answered 403")))
+      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("slack answered 403", RefusalKind.Remote)))
   }
 
   stub.test("a 200 answer with ok false is a refusal naming the error") { server =>
     (server.next(Answer.of(200, """{"ok":false,"error":"channel_not_found"}""")) *> plugin("t", server.baseUri).send(recipient, message))
-      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("slack refused: channel_not_found")))
+      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("slack refused: channel_not_found", RefusalKind.Remote)))
   }
 
   stub.test("a 200 answer that is not json is a refusal") { server =>
     (server.next(Answer.of(200, "<html>")) *> plugin("t", server.baseUri).send(recipient, message))
-      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("slack answered a body that is not json")))
+      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("slack answered a body that is not json", RefusalKind.Remote)))
   }
 
   test("an api that is not there is a refusal, not a raise") {
     StubServer.resource
       .use(server => IO.pure(server.baseUri))
       .flatMap(gone => plugin("t", gone, Duration.ofMillis(500)).send(recipient, message))
-      .map(outcome => assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString))
+      .map(outcome => assertEquals(Some(outcome).collect { case DeliveryOutcome.Refused(_, kind) => kind }, Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
   }
 
   test("the payload names the channel, the text and the unfurled links flag") {
@@ -80,6 +80,12 @@ class SlackImPluginSpec extends CatsEffectSuite {
       assertEquals(read.get[String]("text"), Right(awkward))
       assertEquals(read.get[String]("channel"), Right(odd.address))
     }
+  }
+
+  test("a client that raises with no answer is unreachable, not a raise") {
+    val broken = new Client { def send(request: kots.http.Request): IO[kots.http.Reply] = IO.raiseError(new IllegalStateException("no answer")) }
+    new SlackImPlugin(SlackConfig("t", Address.of("http://127.0.0.1:1").fold(fail(_), identity), Duration.ofSeconds(1)), broken).send(recipient, message)
+      .map(outcome => assertEquals(Some(outcome).collect { case DeliveryOutcome.Refused(_, kind) => kind }, Some[RefusalKind](RefusalKind.Unreachable), outcome.toString))
   }
 
   test("every message is sent through the client the plugin is given") {

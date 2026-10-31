@@ -4,7 +4,7 @@ import cats.effect.IO
 import io.circe.Json
 import kots.http.{Address, Client, Header, Method, Request, Unexpected}
 import kots.http.json.JsonBody
-import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, RenderedMessage}
+import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, RefusalKind, RenderedMessage}
 
 import java.time.Duration
 
@@ -33,9 +33,9 @@ final class TelegramImPlugin(config: TelegramConfig, client: Client) extends Not
       .attempt
       .map {
         case Right(_)                         => DeliveryOutcome.Delivered
-        case Left(Unexpected(reply))          => DeliveryOutcome.Refused(s"telegram answered ${reply.status}")
-        case Left(error: java.io.IOException) => DeliveryOutcome.Refused(s"telegram transport failed: ${error.getMessage}")
-        case Left(error)                      => DeliveryOutcome.Refused(s"telegram failed: ${error.getMessage}")
+        case Left(Unexpected(reply))          => DeliveryOutcome.Refused(s"telegram answered ${reply.status}", RefusalKind.Remote)
+        case Left(error: java.io.IOException) => DeliveryOutcome.Refused(s"telegram transport failed: ${error.getMessage}", RefusalKind.Unreachable)
+        case Left(error)                      => DeliveryOutcome.Refused(s"telegram failed: ${error.getMessage}", RefusalKind.Unreachable)
       }
 }
 

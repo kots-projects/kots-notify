@@ -8,12 +8,12 @@ object Submission {
   /** The provider took the message and named it. */
   final case class Accepted(provider: Option[ProviderMessageId]) extends Submission
 
-  final case class Rejected(reason: String) extends Submission
+  final case class Rejected(reason: String, kind: RefusalKind) extends Submission
 
   def outcome(submission: Submission): DeliveryOutcome =
     submission match {
       case Accepted(_)       => DeliveryOutcome.Delivered
-      case Rejected(reason) => DeliveryOutcome.Refused(reason)
+      case Rejected(reason, kind) => DeliveryOutcome.Refused(reason, kind)
     }
 }
 
