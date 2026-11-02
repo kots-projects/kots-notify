@@ -15,7 +15,12 @@ final case class TwilioConfig(accountSid: String, authToken: String, fromNumber:
 }
 
 /** SMS over the Twilio messages API, by the caller's client; the message sid names it for callbacks. */
-final class TwilioSmsPlugin(config: TwilioConfig, client: Client) extends TrackedPlugin[IO] {
+final class TwilioSmsPlugin private (config: TwilioConfig, client: Client, callback: Option[CallbackAddress]) extends TrackedPlugin[IO] {
+
+  def this(config: TwilioConfig, client: Client) = this(config, client, None)
+
+  /** This plugin, asking for the states of each message at `address`. */
+  def reporting(address: CallbackAddress): TwilioSmsPlugin = new TwilioSmsPlugin(config, client, Some(address))
 
   def channel: Channel = Channel.Sms
 
@@ -39,7 +44,7 @@ final class TwilioSmsPlugin(config: TwilioConfig, client: Client) extends Tracke
       config.base.path("2010-04-01", "Accounts", config.accountSid, "Messages.json"),
       Method.Post,
       List(Header("Accept", "application/json"), Header("Authorization", authorization)),
-      Body.Form(List("Body" -> message.body, "From" -> config.fromNumber, "To" -> recipient.address)),
+      Body.Form(List("Body" -> message.body, "From" -> config.fromNumber, "To" -> recipient.address) ++ callback.map("StatusCallback" -> _.value)),
       config.timeout,
     )
 
