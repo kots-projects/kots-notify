@@ -25,7 +25,14 @@ lazy val root = (project in file("."))
 lazy val core = crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Full).in(file("modules/core"))
   .settings(commonSettings)
   .settings(name := "kots-notify-core", libraryDependencies --= common, libraryDependencies ++= crossCommon.value ++ Seq(pluginCore.value, i18n.value))
-  .jsSettings(libraryDependencies += javaTime.value, coverageEnabled := scalaVersion.value.startsWith("2."))
+  .jsSettings(
+    libraryDependencies += javaTime.value,
+    coverageEnabled := scalaVersion.value.startsWith("2."),
+    scalacOptions += {
+      val root = (ThisBuild / baseDirectory).value.toURI.toString
+      if (scalaVersion.value.startsWith("3")) s"-scalajs-mapSourceURI:$root" else s"-P:scalajs:mapSourceURI:$root"
+    },
+  )
 
 lazy val mem = project
   .in(file("modules/mem"))
