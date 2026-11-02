@@ -1,0 +1,1 @@
+{"update_id":10003,"message":{"message_id":44,"from":{"id":1111111,"is_bot":false,"first_name":"Test"},"chat":{"id":-1001234567890,"title":"Test group","type":"supergroup"},"date":1441645535,"text":"/start@your_bot spaceship","entities":[{"offset":0,"length":15,"type":"bot_command"}]}}
