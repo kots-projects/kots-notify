@@ -54,6 +54,37 @@ Signatures: Twilio `X-Twilio-Signature` (HMAC-SHA1), WhatsApp
 `X-Hub-Signature-256` (HMAC-SHA256). Neither carries a timestamp; replays are
 harmless because the log is idempotent.
 
+`new TwilioSmsPlugin(config, client).reporting(address)` sends the address as
+`StatusCallback` with each message; without it the request is unchanged.
+`CallbackAddress.parse` takes an absolute https address of at most 2048
+characters with a host and no login, and refuses with `TooLong`, `NotAddress`,
+`NotHttps` or `Credentials`.
+
+== Bot webhook
+
+`SecretToken.parse` holds the secret a Telegram webhook is registered with
+(1 to 256 of `A-Z a-z 0-9 _ -`). `check(header)` compares the value of
+`X-Telegram-Bot-Api-Secret-Token` in constant time and refuses with `Absent`,
+`Empty`, `TooLong` or `Wrong`. No text made from it shows the secret.
+
+`TelegramUpdate.read(body)` reads one update of at most 65536 characters and
+never throws:
+
+[cols="2,3",options="header"]
+|===
+| Result | Update
+
+| `Start(chat, parameter)` | a private chat sent `/start` with a parameter of 1 to 64 of `A-Z a-z 0-9 _ -`
+| `BareStart`, `RefusedStart(cause)` | `/start` with no parameter, or with one outside that grammar
+| `OtherCommand`, `NotCommand` | another command; plain text or no text
+| `GroupChat`, `ChannelChat`, `UnknownChat` | a message of a group, of a channel, or of a chat with no private id
+| `EditedMessage`, `ChannelPost`, `CallbackQuery`, `OtherKind` | an update that is no new message
+|===
+
+A body that is too long, no JSON, or no object with a whole `update_id` is
+refused as `TooLong`, `NotJson` or `NotUpdate`. A parameter shown as text
+hides its value.
+
 == Refusals
 
 A refused send carries a `RefusalKind` next to its reason, on
