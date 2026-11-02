@@ -87,7 +87,7 @@ class TelegramUpdateSpec extends FunSuite {
     assertEquals(read(message("/start abc", "\"supergroup\"", "-1001234567890")), Right(GroupChat))
     assertEquals(read(message("/start abc", "\"channel\"", "-1001234567890")), Right(ChannelChat))
     List("\"Private\"", "\"\"", "\"secret\"", "5", "null", "[\"private\"]").foreach(kind => assertEquals(read(message("/start abc", kind)), Right(UnknownChat), kind))
-    List("0", "-42", "4503599627370496", "\"42\"", "null", "42.5", "1e400", "[42]", "99999999999999999999999999").foreach { chat =>
+    List("0", "-42", "4503599627370496", "\"42\"", "null", "42.5", "42.0", "4.2e1", "1e400", "[42]", "99999999999999999999999999").foreach { chat =>
       assertEquals(read(message("/start abc", chat = chat)), Right(UnknownChat), chat)
     }
     assertEquals(seen(read(message("/start abc", chat = "4503599627370495"))), Right((4503599627370495L, "abc")))
@@ -108,7 +108,7 @@ class TelegramUpdateSpec extends FunSuite {
 
   test("a body that is no json, or no update with its id, is refused by type") {
     List("", " ", "{not json", "{\"update_id\":7", "/start abc", "\u0000", "{\"update_id\":7}}").foreach(body => assertEquals(read(body), Left(Refusal.NotJson), body))
-    List("[]", "1", "\"x\"", "null", "true", "{}", """{"message":{"chat":{"id":42,"type":"private"},"text":"/start abc"}}""", """{"update_id":"7"}""", """{"update_id":null}""", """{"update_id":7.5}""", """[{"update_id":7}]""").foreach { body =>
+    List("[]", "1", "\"x\"", "null", "true", "{}", """{"message":{"chat":{"id":42,"type":"private"},"text":"/start abc"}}""", """{"update_id":"7"}""", """{"update_id":null}""", """{"update_id":7.5}""", """{"update_id":7.0}""", """{"update_id":7e0}""", """[{"update_id":7}]""").foreach { body =>
       assertEquals(read(body), Left(Refusal.NotUpdate), body)
     }
   }
