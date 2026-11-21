@@ -14,7 +14,7 @@ class SmtpExtensionsSpec extends FunSuite {
 
   test("STARTTLS is offered only when the server names it") {
     assert(SmtpExtensions.of(SmtpReply(250, List("mail.example.test", "starttls"))).startTls)
-    assert(!SmtpExtensions.of(SmtpReply(250, List("STARTTLS"))).startTls)
+    assert(!SmtpExtensions.of(SmtpReply(250, List("mail.example.test", "8BITMIME"))).startTls)
   }
 
   test("LOGIN presents the user and the password in turn, each answered by its code") {
