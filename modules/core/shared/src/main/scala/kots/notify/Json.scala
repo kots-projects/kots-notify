@@ -1,6 +1,6 @@
 package kots.notify
 
-/** The two JSON escapes a chat channel's payload needs, written once so both agree. */
+/** The JSON escapes a chat channel's payload needs, written once so both agree. */
 object Json {
 
   /** A body carried as a JSON string value. */
@@ -11,6 +11,9 @@ object Json {
       case '\n' => "\\n"
       case '\r' => "\\r"
       case '\t' => "\\t"
+      case '\b' => "\\b"
+      case '\f' => "\\f"
+      case c if c < ' ' => f"\\u${c.toInt}%04x"
       case c    => c.toString
     }
 
