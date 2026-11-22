@@ -5,7 +5,7 @@ lazy val commonSettings = Seq(
   publishTo := Some(Registry.publishing("kots-notify")),
   credentials ++= Registry.credentials,
   resolvers += Registry.resolver("kots-notify"),
-  version := "0.1.3-SNAPSHOT",
+  version := "0.1.4-SNAPSHOT",
   scalaVersion := scala213,
   crossScalaVersions := Seq(scala213, scala3),
   libraryDependencies ++= common,
@@ -23,13 +23,13 @@ lazy val root = (project in file("."))
 
 lazy val core = crossProject(JSPlatform, JVMPlatform).crossType(CrossType.Full).in(file("modules/core"))
   .settings(commonSettings)
-  .settings(name := "kots-notify-core", libraryDependencies --= common, libraryDependencies ++= crossCommon.value)
+  .settings(name := "kots-notify-core", libraryDependencies --= common, libraryDependencies ++= crossCommon.value :+ pluginCore.value)
   .jsSettings(libraryDependencies += javaTime.value, coverageEnabled := scalaVersion.value.startsWith("2."))
 
 lazy val mem = project
   .in(file("modules/mem"))
   .settings(commonSettings)
-  .settings(name := "kots-notify-mem")
+  .settings(name := "kots-notify-mem", libraryDependencies += pluginTestkit)
   .dependsOn(core.jvm % "compile->compile;test->test")
 
 lazy val smtp = project
