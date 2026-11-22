@@ -9,13 +9,13 @@ import java.time.Duration
 /** The Telegram bot that sends a message, and where its api is reached. */
 final case class TelegramConfig(botToken: String, base: Address, timeout: Duration)
 
-/** A message sent to a Telegram chat by a bot. */
-final class TelegramImPlugin(config: TelegramConfig) extends NotificationPlugin[IO] {
+/** A message a bot sends to a Telegram chat by the caller's client. */
+final class TelegramImPlugin(config: TelegramConfig, client: Client) extends NotificationPlugin[IO] {
 
   def channel: Channel = Channel.Telegram
 
   def send(recipient: Recipient, message: RenderedMessage): IO[DeliveryOutcome] =
-    Client
+    client
       .send(
         Request(
           config.base.path(s"bot${config.botToken}", "sendMessage"),
@@ -24,7 +24,6 @@ final class TelegramImPlugin(config: TelegramConfig) extends NotificationPlugin[
           Body.Text("application/json", TelegramImPlugin.payload(recipient.address, message.body)),
           config.timeout,
         ),
-        config.timeout,
       )
       .flatMap(reply => IO.fromEither(reply.expect(200)))
       .attempt

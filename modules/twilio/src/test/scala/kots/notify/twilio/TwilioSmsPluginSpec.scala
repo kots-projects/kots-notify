@@ -1,7 +1,7 @@
 package kots.notify.twilio
 
 import cats.effect.IO
-import kots.http.Address
+import kots.http.{Address, Client, FakeClient}
 import kots.http.testkit.{Answer, StubServer}
 import kots.notify.{Channel, DeliveryOutcome, Recipient, RenderedMessage}
 import munit.CatsEffectSuite
@@ -15,6 +15,10 @@ class TwilioSmsPluginSpec extends CatsEffectSuite {
 
   private val stub = ResourceFunFixture(StubServer.resource)
 
+  private val client = ResourceSuiteLocalFixture("client", Client.resource(Duration.ofSeconds(10)))
+
+  override def munitFixtures = List(client)
+
   private val message = RenderedMessage("Booking reminder", "Check-up with Dr A on 2026-10-02T09:00Z")
 
   private val recipient = Recipient.sms("+44 7700 900123").fold(fail(_), identity)
@@ -22,7 +26,7 @@ class TwilioSmsPluginSpec extends CatsEffectSuite {
   private def address(text: String): Address = Address.of(text).fold(fail(_), identity)
 
   private def plugin(base: String, timeout: Duration = Duration.ofSeconds(10)) =
-    new TwilioSmsPlugin(TwilioConfig("AC1", "token1", "+441234000000", address(base), timeout))
+    new TwilioSmsPlugin(TwilioConfig("AC1", "token1", "+441234000000", address(base), timeout), client())
 
   stub.test("a delivered sms posts the message as a form to the account's messages endpoint") { server =>
     (server.next(Answer.of(201, "{}")) *> plugin(server.baseUri).send(recipient, message)).product(server.take).map { case (outcome, query) =>
@@ -41,7 +45,7 @@ class TwilioSmsPluginSpec extends CatsEffectSuite {
   }
 
   stub.test("an account id that would climb the path stays one segment") { server =>
-    val climbing = new TwilioSmsPlugin(TwilioConfig("../AC1", "token1", "+441234000000", address(server.baseUri), Duration.ofSeconds(10)))
+    val climbing = new TwilioSmsPlugin(TwilioConfig("../AC1", "token1", "+441234000000", address(server.baseUri), Duration.ofSeconds(10)), client())
     (server.next(Answer.of(201, "{}")) *> climbing.send(recipient, message) *> server.take)
       .map(query => assertEquals(query.path, "/2010-04-01/Accounts/..%2FAC1/Messages.json"))
   }
@@ -60,5 +64,19 @@ class TwilioSmsPluginSpec extends CatsEffectSuite {
       .use(server => IO.pure(server.baseUri))
       .flatMap(gone => plugin(gone, Duration.ofMillis(500)).send(recipient, message))
       .map(outcome => assert(outcome.isInstanceOf[DeliveryOutcome.Refused], outcome.toString))
+  }
+
+  test("every message is sent through the client the plugin is given") {
+    for {
+      fake <- FakeClient.create
+      shared = new TwilioSmsPlugin(TwilioConfig("AC1", "token1", "+441234000000", address("http://127.0.0.1:1"), Duration.ofSeconds(1)), fake)
+      _ <- fake.next(kots.http.Reply.of(201, "{}"))
+      _ <- fake.next(kots.http.Reply.of(201, "{}"))
+      outcomes <- shared.send(recipient, message).product(shared.send(recipient, message))
+      sent <- fake.requests
+    } yield {
+      assertEquals(outcomes, (DeliveryOutcome.Delivered, DeliveryOutcome.Delivered))
+      assertEquals(sent.map(_.address.uri.getPath), List("/2010-04-01/Accounts/AC1/Messages.json", "/2010-04-01/Accounts/AC1/Messages.json"))
+    }
   }
 }
