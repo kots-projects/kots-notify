@@ -1,8 +1,10 @@
 package kots.notify.telegram
 
 import cats.effect.IO
-import kots.http.{Address, Body, Client, Header, Method, Request, Unexpected}
-import kots.notify.{Channel, DeliveryOutcome, Json, NotificationPlugin, Recipient, RenderedMessage}
+import io.circe.Json
+import kots.http.{Address, Client, Header, Method, Request, Unexpected}
+import kots.http.json.JsonBody
+import kots.notify.{Channel, DeliveryOutcome, NotificationPlugin, Recipient, RenderedMessage}
 
 import java.time.Duration
 
@@ -21,7 +23,7 @@ final class TelegramImPlugin(config: TelegramConfig, client: Client) extends Not
           config.base.path(s"bot${config.botToken}", "sendMessage"),
           Method.Post,
           List(Header("Accept", "application/json")),
-          Body.Text("application/json", TelegramImPlugin.payload(recipient.address, message.body)),
+          JsonBody(TelegramImPlugin.payload(recipient.address, message.body)),
           config.timeout,
         ),
       )
@@ -37,6 +39,7 @@ final class TelegramImPlugin(config: TelegramConfig, client: Client) extends Not
 
 object TelegramImPlugin {
 
-  def payload(chatId: String, text: String): String =
-    s"""{"chat_id":"${Json.identifier(chatId)}","text":"${Json.text(text)}"}"""
+  /** The body sendMessage reads: the chat and the text. */
+  def payload(chatId: String, text: String): Json =
+    Json.obj("chat_id" -> Json.fromString(chatId), "text" -> Json.fromString(text))
 }

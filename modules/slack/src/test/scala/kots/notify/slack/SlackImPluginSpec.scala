@@ -59,7 +59,17 @@ class SlackImPluginSpec extends CatsEffectSuite {
   }
 
   test("the payload names the channel, the text and the unfurled links flag") {
-    assertEquals(SlackImPlugin.payload("#bookings", "one\ntwo"), """{"channel":"#bookings","text":"one\ntwo","unfurl_links":false}""")
+    assertEquals(SlackImPlugin.payload("#bookings", "one\ntwo").noSpaces, """{"channel":"#bookings","text":"one\ntwo","unfurl_links":false}""")
+  }
+
+  stub.test("any text and channel survive the payload as the json they were") { server =>
+    val awkward = "a \"quote\", a \\ slash, a \u0001 bell and a\nbreak"
+    val odd = Recipient.slack("#o\u0007dd").fold(fail(_), identity)
+    (server.next(Answer.of(200, """{"ok":true}""")) *> plugin("t", server.baseUri).send(odd, RenderedMessage("s", awkward)) *> server.take).map { query =>
+      val read = io.circe.parser.parse(query.body).fold(failure => fail(failure.message), _.hcursor)
+      assertEquals(read.get[String]("text"), Right(awkward))
+      assertEquals(read.get[String]("channel"), Right(odd.address))
+    }
   }
 
   test("every message is sent through the client the plugin is given") {

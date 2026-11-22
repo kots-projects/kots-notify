@@ -14,6 +14,7 @@ object Dependencies {
   val httpClientVersion = "0.2.0"
   val httpClient = "io.github.kots-projects.http" %% "kots-http-client-core" % httpClientVersion
   val httpClientTestkit = "io.github.kots-projects.http" %% "kots-http-client-testkit" % httpClientVersion % Test
+  val httpClientJson = "io.github.kots-projects.http" %% "kots-http-client-json" % httpClientVersion
 
   val pluginVersion = "0.1.0"
 

@@ -53,7 +53,16 @@ class TelegramImPluginSpec extends CatsEffectSuite {
   }
 
   test("the payload names the chat and the text") {
-    assertEquals(TelegramImPlugin.payload("123456", "one\ntwo"), """{"chat_id":"123456","text":"one\ntwo"}""")
+    assertEquals(TelegramImPlugin.payload("123456", "one\ntwo").noSpaces, """{"chat_id":"123456","text":"one\ntwo"}""")
+  }
+
+  stub.test("any text survives the payload as the json it was") { server =>
+    val awkward = "a \"quote\", a \\ slash, a \u0001 bell and a\nbreak"
+    (server.next(Answer.of(200, """{"ok":true}""")) *> plugin("t", server.baseUri).send(recipient, RenderedMessage("s", awkward)) *> server.take).map { query =>
+      val read = io.circe.parser.parse(query.body).fold(failure => fail(failure.message), _.hcursor)
+      assertEquals(read.get[String]("text"), Right(awkward))
+      assertEquals(read.get[String]("chat_id"), Right("123456"))
+    }
   }
 
   test("every message is sent through the client the plugin is given") {
