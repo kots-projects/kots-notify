@@ -32,6 +32,12 @@ class RecipientSpec extends FunSuite {
     assert(Recipient.sms("+").isLeft)
   }
 
+  test("a sms address with a letter, a second plus or a non-ascii digit is refused") {
+    assert(Recipient.sms("+44 7700 900abc").isLeft)
+    assert(Recipient.sms("++44 7700 900123").isLeft)
+    assert(Recipient.sms("+\u0661\u0662\u0663").isLeft)
+  }
+
   test("a chat address is a name for slack and a number for telegram") {
     val chat = Recipient.slack(" #bookings ").toOption.get
     assertEquals(chat.channel, Channel.Slack)

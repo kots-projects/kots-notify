@@ -16,9 +16,11 @@ object Recipient {
 
   def sms(raw: String): Either[String, Recipient] = {
     val trimmed = raw.trim
+    val usable = (c: Char) => (c >= '0' && c <= '9') || c == ' ' || c == '-'
     if (!trimmed.startsWith("+")) Left(s"sms recipient has no country code: $raw")
+    else if (trimmed.tail.exists(c => !usable(c))) Left(s"sms recipient carries an unusable character: $raw")
     else {
-      val address = trimmed.filter(c => c == '+' || c.isDigit)
+      val address = trimmed.filter(c => c == '+' || (c >= '0' && c <= '9'))
       if (address.length <= 1) Left(s"sms recipient carries no digits: $raw")
       else Right(Recipient(Channel.Sms, address))
     }
