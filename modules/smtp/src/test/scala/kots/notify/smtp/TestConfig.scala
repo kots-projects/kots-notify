@@ -15,9 +15,9 @@ object TestConfig {
 
   val ada: Recipient = Recipient.email("ada@example.test").fold(sys.error, identity)
 
-  /** The outcomes of `times` sends and how many descriptors they left open. */
+  /** The outcomes of `times` sends after one, and the descriptors left open. */
   def leftOpen(send: IO[DeliveryOutcome], times: Int): IO[(List[DeliveryOutcome], Long)] = {
     val descriptors = IO(ManagementFactory.getOperatingSystemMXBean.asInstanceOf[com.sun.management.UnixOperatingSystemMXBean].getOpenFileDescriptorCount)
-    (descriptors, send.replicateA(times), descriptors).mapN((before, outcomes, after) => (outcomes, after - before))
+    send *> (descriptors, send.replicateA(times), descriptors).mapN((before, outcomes, after) => (outcomes, after - before))
   }
 }
