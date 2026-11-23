@@ -12,12 +12,18 @@ private[smtp] object SmtpReply {
 
   /** One reply, read line by line from `next` until the line that ends it. */
   def read(next: IO[Option[String]]): IO[SmtpReply] =
-    List.empty[String].tailRecM { held =>
+    (Option.empty[Int], List.empty[String]).tailRecM { case (expected, held) =>
       next.flatMap {
-        case None                                          => IO.raiseError(SmtpFailure.Closed)
+        case None                                           => IO.raiseError(SmtpFailure.Closed)
         case Some(line) if !line.take(3).matches("[0-9]{3}") => IO.raiseError(SmtpFailure.Garbled(line))
-        case Some(line) if line.lift(3).contains('-')      => IO.pure((line.drop(4) :: held).asLeft[SmtpReply])
-        case Some(line)                                    => IO.pure(SmtpReply(line.take(3).toInt, (line.drop(4) :: held).reverse).asRight)
+        case Some(line) =>
+          val lineCode = line.take(3).toInt
+          expected match {
+            case Some(code) if code != lineCode => IO.raiseError(SmtpFailure.UnexpectedCode(code, line))
+            case _ if line.lift(3).contains('-') =>
+              IO.pure((Option(expected.getOrElse(lineCode)), line.drop(4) :: held).asLeft[SmtpReply])
+            case _ => IO.pure(SmtpReply(lineCode, (line.drop(4) :: held).reverse).asRight)
+          }
       }
     }
 }
