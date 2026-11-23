@@ -22,4 +22,14 @@ class SmtpReplySpec extends CatsEffectSuite {
     read("hello").attempt.assertEquals(Left(SmtpFailure.Garbled("hello"))) *>
       read("250-more").attempt.assertEquals(Left(SmtpFailure.Closed))
   }
+
+  test("a continuation or final line with another code is not part of the reply") {
+    read("250-first", "251-other").attempt.assertEquals(Left(SmtpFailure.UnexpectedCode(250, "251-other"))) *>
+      read("250-first", "250-more", "550 gone").attempt.assertEquals(Left(SmtpFailure.UnexpectedCode(250, "550 gone")))
+  }
+
+  test("a final line of the reply's own code is kept, even when bare") {
+    read("250-first", "250").assertEquals(SmtpReply(250, List("first", ""))) *>
+      read("250-first", "250 ok").assertEquals(SmtpReply(250, List("first", "ok")))
+  }
 }

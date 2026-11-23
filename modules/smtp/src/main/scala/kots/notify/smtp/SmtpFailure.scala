@@ -17,6 +17,9 @@ private[smtp] object SmtpFailure {
   /** The server answered a line that carries no reply code. */
   final case class Garbled(line: String) extends SmtpFailure(s"smtp answered no code: $line")
 
+  final case class UnexpectedCode(reply: Int, line: String)
+      extends SmtpFailure(s"smtp answered $line in a $reply reply")
+
   /** The server closed the connection mid-conversation. */
   case object Closed extends SmtpFailure("smtp closed the connection")
 }
