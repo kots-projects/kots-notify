@@ -42,10 +42,8 @@ final class SlackImPlugin(config: SlackConfig, client: Client) extends Notificat
 
 object SlackImPlugin {
 
-  /** The api answered 200 but refused the message. */
   private[slack] final case class ApiRefusal(reason: String) extends Exception(reason) with NoStackTrace
 
-  /** The reply counts as a delivery only when the api says so. */
   private[slack] def accepted(reply: Reply): Either[ApiRefusal, Unit] =
     parser
       .parse(reply.body)

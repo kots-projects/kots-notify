@@ -42,10 +42,8 @@ final class TelegramImPlugin(config: TelegramConfig, client: Client) extends Not
 
 object TelegramImPlugin {
 
-  /** The api answered 200 but refused the message. */
   private[telegram] final case class ApiRefusal(reason: String) extends Exception(reason) with NoStackTrace
 
-  /** The reply counts as a delivery only when the api says so. */
   private[telegram] def accepted(reply: Reply): Either[ApiRefusal, Unit] =
     parser
       .parse(reply.body)
