@@ -89,7 +89,11 @@ private[smtp] object SmtpMail {
 
   /** A subject as encoded words of at most 75 characters, folded, split between characters. */
   def encoded(subject: String): String =
-    if (subject.forall(character => character.toInt < 128 && !character.isControl)) subject
+    if (
+      subject.length <= PlainOctets &&
+      !subject.contains("=?") &&
+      subject.forall(character => character.toInt < 128 && !character.isControl)
+    ) subject
     else
       subject.codePoints.toArray.toList
         .map(point => new String(Character.toChars(point)))
@@ -106,4 +110,6 @@ private[smtp] object SmtpMail {
 
   /** The octets one encoded word carries: 45 encode to 60 characters, 72 with the markers. */
   private val WordOctets = 45
+
+  private val PlainOctets = 989
 }

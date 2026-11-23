@@ -67,6 +67,27 @@ class SmtpMailSpec extends FunSuite {
     assertEquals(decoded.mkString, subject)
   }
 
+  test("an ascii subject that looks like an encoded word is encoded, so a client does not read it as one") {
+    val subject = "Free =?utf-8?B?RlJFRQ==?= offer"
+    val words = SmtpMail.encoded(subject).split("\r\n ").toList
+    assert(words.forall(word => word.startsWith("=?utf-8?B?") && word.endsWith("?=")), words.toString)
+    val decoded = words.map(word => new String(java.util.Base64.getDecoder.decode(word.stripPrefix("=?utf-8?B?").stripSuffix("?=")), "UTF-8"))
+    assertEquals(decoded.mkString, subject)
+  }
+
+  test("a long ascii subject is folded into words, so no header line outgrows the limit a server reads") {
+    val subject = "appointment reminder " * 60
+    val words = SmtpMail.encoded(subject).split("\r\n ").toList
+    assert(words.size > 1 && words.forall(_.length <= 75), words.toString)
+    val decoded = words.map(word => new String(java.util.Base64.getDecoder.decode(word.stripPrefix("=?utf-8?B?").stripSuffix("?=")), "UTF-8"))
+    assertEquals(decoded.mkString, subject)
+  }
+
+  test("a plain ascii subject stays plain only while the header line fits the limit a server reads") {
+    assertEquals(SmtpMail.encoded("y" * 989), "y" * 989)
+    assertNotEquals(SmtpMail.encoded("y" * 990), "y" * 990)
+  }
+
   test("the attached calendar declares the method it carries, and REQUEST when it declares none") {
     assertEquals(SmtpMail.method("BEGIN:VCALENDAR\nMETHOD:CANCEL\nEND:VCALENDAR"), "CANCEL")
     assertEquals(SmtpMail.method("BEGIN:VCALENDAR\nEND:VCALENDAR"), "REQUEST")
