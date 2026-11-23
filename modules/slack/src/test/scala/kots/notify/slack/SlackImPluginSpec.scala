@@ -51,6 +51,11 @@ class SlackImPluginSpec extends CatsEffectSuite {
       .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("slack answered 403")))
   }
 
+  stub.test("an ok:false reply is a refusal, not a delivery") { server =>
+    (server.next(Answer.of(200, """{"ok":false,"error":"channel_not_found"}""")) *> plugin("t", server.baseUri).send(recipient, message))
+      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("slack refused: channel_not_found")))
+  }
+
   test("an api that is not there is a refusal, not a raise") {
     StubServer.resource
       .use(server => IO.pure(server.baseUri))

@@ -45,6 +45,11 @@ class TelegramImPluginSpec extends CatsEffectSuite {
       .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("telegram answered 403")))
   }
 
+  stub.test("an ok:false reply is a refusal, not a delivery") { server =>
+    (server.next(Answer.of(200, """{"ok":false,"description":"chat not found"}""")) *> plugin("t", server.baseUri).send(recipient, message))
+      .map(outcome => assertEquals(outcome, DeliveryOutcome.Refused("telegram refused: chat not found")))
+  }
+
   test("an api that is not there is a refusal, not a raise") {
     StubServer.resource
       .use(server => IO.pure(server.baseUri))
