@@ -10,7 +10,7 @@ channel adapters, localised message templates and delivery tracking.
 | Module | Contents
 
 | `core` | `Channel`, `Recipient`, `Notifier`, reminders, templates, delivery states, the delivery log port
-| `mem` | in-memory plugin registry and delivery log
+| `mem` | in-memory delivery log
 | `data` | delivery log on PostgreSQL through kots-data
 | `smtp`, `twilio`, `slack`, `telegram` | channel adapters
 | `whatsapp` | template messages over the WhatsApp Cloud API, and its webhook
