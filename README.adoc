@@ -1,5 +1,7 @@
 = kots-notify
 
+image:https://github.com/kots-projects/kots-notify/actions/workflows/ci.yml/badge.svg?branch=master[build,link=https://github.com/kots-projects/kots-notify/actions/workflows/ci.yml]
+
 Notification dispatch on Cats Effect, for Scala 2.13 and 3: a plugin SPI with
 channel adapters, localised message templates and delivery tracking.
 
